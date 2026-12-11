@@ -25,3 +25,5 @@ CREATE TABLE report_enhancement_suggestions (
 );
 CREATE INDEX idx_enhancement_suggestions_report_state
     ON report_enhancement_suggestions(report_id, state);
+-- 接受 ADJUST 建议的展示层落点（只合并展示字段，original_snapshot 不动）
+ALTER TABLE report_review_items ADD COLUMN ai_enhancement jsonb;

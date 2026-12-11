@@ -19,8 +19,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ReportAiReviewRuntime {
-    public record Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements) {
-        public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary) { this(results,summary,List.of()); }
+    public record Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements,boolean enhancementsIncomplete) {
+        public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary) { this(results,summary,List.of(),false); }
+        public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements) { this(results,summary,enhancements,false); }
     }
     private final ModelProfileService models;
     private final AgentRuntimeAdapterRegistry adapters;
@@ -63,14 +64,14 @@ public class ReportAiReviewRuntime {
             }
             if(existing!=null)cached.put(index,existing);
         }
-        List<AiReviewValidator.Result> results=new ArrayList<>();List<ReportEnhancementSuggestion> enhancements=new ArrayList<>();long localSeconds=0;int validatedBatches=0;
+        List<AiReviewValidator.Result> results=new ArrayList<>();List<ReportEnhancementSuggestion> enhancements=new ArrayList<>();long localSeconds=0;int validatedBatches=0;boolean anyCached=false;
         try(var workspace=new ReportAiWorkspace(mapper,budget,context)) {
             workspace.prepare(manifest,plan,artifacts);
             for(int index=0;index<plan.batches().size();index++) {
                 context.throwIfCancellationRequested();requireConfiguration(manifest,selection,context,configurationDigest);
                 var items=plan.batches().get(index);BatchOutput batch;
                 if(cached.containsKey(index)) {
-                    batch=new BatchOutput(validated(items,workspace.allowed(items),mapper.valueToTree(Map.of("results",cached.get(index)))),List.of());
+                    batch=new BatchOutput(validated(items,workspace.allowed(items),mapper.valueToTree(Map.of("results",cached.get(index)))),List.of());anyCached=true;
                     event(context,"REPORT_AI_BATCH_REUSED",identity(context,plan,configurationDigest,index,results.size(),validatedBatches));
                 } else {
                     workspace.batch(manifest,plan,index);
@@ -125,7 +126,7 @@ public class ReportAiReviewRuntime {
             summary.put("totalItems",plan.totalItems());summary.put("validatedItems",results.size());summary.put("totalBatches",plan.batches().size());
             summary.put("validatedBatches",plan.batches().size());summary.put("planDigest",plan.digest());summary.put("configurationDigest",configurationDigest);
             summary.put("skippedInheritedExcluded",scanner-plan.totalItems());summary.put("protocol",ReportAiBudget.PROTOCOL);summary.put("workspaceBytes",workspace.bytes());
-            return new Reviewed(List.copyOf(results),Map.copyOf(summary),List.copyOf(enhancements));
+            return new Reviewed(List.copyOf(results),Map.copyOf(summary),List.copyOf(enhancements),anyCached);
         } catch(ReportAiExecutionFailure failure) {
             for(var suppressed:failure.getSuppressed())failure.secondary("CLEANUP");
             throw failure;

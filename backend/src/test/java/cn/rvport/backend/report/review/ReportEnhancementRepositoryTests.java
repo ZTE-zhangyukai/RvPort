@@ -25,7 +25,7 @@ class ReportEnhancementRepositoryTests {
             db.enqueueRows(1); // insert
             repo.replaceProposals(report,List.of(suggestion(UUID.randomUUID(),EnhancementVerdict.KEEP)));
             assertThat(db.executions().get(0).sql()).contains("delete from report_enhancement_suggestions","state='PROPOSED'");
-            assertThat(db.lastExecution().sql()).contains("insert into report_enhancement_suggestions","on conflict");
+            assertThat(db.lastExecution().sql()).contains("insert into report_enhancement_suggestions","on conflict","do nothing");
             db.verifyComplete();
         }
     }

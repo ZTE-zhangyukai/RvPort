@@ -6,6 +6,7 @@ import styles from './EnhancementCard.module.scss'
 
 interface Props {
   enhancement: EnhancementSuggestion
+  currentRiskLevel?: string | null
   onAccept: () => void
   onOverturn: () => void
 }
@@ -17,7 +18,7 @@ const VERDICT_LABEL: Record<EnhancementSuggestion['verdict'], string> = {
 }
 
 /** AI 增强建议卡：verdict 徽标 + 置信度 + 双语理由 + 证据引用 + 处置动作（仅 PROPOSED）。 */
-export function EnhancementCard({ enhancement, onAccept, onOverturn }: Props) {
+export function EnhancementCard({ enhancement, currentRiskLevel, onAccept, onOverturn }: Props) {
   const decided = enhancement.state !== 'PROPOSED'
   return (
     <section className={`${styles.card} ${styles[enhancement.verdict.toLowerCase()]}`} aria-label="AI 增强建议">
@@ -31,7 +32,7 @@ export function EnhancementCard({ enhancement, onAccept, onOverturn }: Props) {
       </div>
       {enhancement.verdict === 'ADJUST' && enhancement.adjustment ? (
         <p className={styles.diff}>
-          建议：severity high →{' '}
+          建议：severity {currentRiskLevel ?? '—'} →{' '}
           <strong>{enhancement.adjustment.severity ?? '—'}</strong>
           {enhancement.adjustment.suggestion ? `；${enhancement.adjustment.suggestion}` : null}
         </p>

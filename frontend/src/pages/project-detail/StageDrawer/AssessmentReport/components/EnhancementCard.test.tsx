@@ -55,11 +55,12 @@ describe('EnhancementCard', () => {
           ...base,
           adjustment: { severity: 'low', suggestion: '降级为提示', suggestionEn: 'Downgrade to hint' }
         }}
+        currentRiskLevel="MEDIUM"
         onAccept={vi.fn()}
         onOverturn={vi.fn()}
       />
     )
-    expect(screen.getByText(/high/)).toBeInTheDocument()
+    expect(screen.getByText(/MEDIUM/)).toBeInTheDocument()
     expect(screen.getByText(/→/)).toBeInTheDocument()
     expect(screen.getByText(/low/)).toBeInTheDocument()
   })

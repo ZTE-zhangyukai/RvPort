@@ -462,12 +462,18 @@ public class ReviewWorkspaceRepository {
                 "REPORT_QUERY_PROJECTION_UNAVAILABLE","报告查询索引尚未就绪",Map.of("messageEn","The report query index is not ready"));
     }
 
-    /** ADJUST 建议生效：把 adjustment 快照存入条目展示层列（不动 original_snapshot）。 */
+    /** ADJUST 建议生效：把 adjustment 快照存入条目展示层列（不动 original_snapshot；字段可空）。 */
     public void mergeAdjustmentDisplay(UUID reportId,UUID itemId,ReportEnhancementSuggestion.Adjustment adjustment) {
+        Map<String,Object> snapshot=new LinkedHashMap<>();
+        if(adjustment.severity()!=null) snapshot.put("severity",adjustment.severity());
+        if(adjustment.actionable()!=null) snapshot.put("actionable",adjustment.actionable());
+        if(adjustment.blocking()!=null) snapshot.put("blocking",adjustment.blocking());
+        if(adjustment.suggestion()!=null) snapshot.put("suggestion",adjustment.suggestion());
+        if(adjustment.suggestionEn()!=null) snapshot.put("suggestionEn",adjustment.suggestionEn());
         dsl.execute("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
-                json(Map.of("severity",adjustment.severity(),"actionable",adjustment.actionable(),
-                        "blocking",adjustment.blocking(),"suggestion",adjustment.suggestion(),"suggestionEn",adjustment.suggestionEn())),
-                reportId,itemId);
+                json(snapshot),reportId,itemId);
+        // 0143 失效触发器会把 projection 置 stale；与 updateDecision 同路径补刷新，否则后续 item() 直接 503。
+        refreshProjection(reportId,itemId);
     }
     private void decorate(Map<String,Object> result) {
         if(result.containsKey("originalSnapshot")) {

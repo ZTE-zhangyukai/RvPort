@@ -35,6 +35,9 @@ public class ReportReviewGenerationService {
     private final cn.rvport.backend.source.baseline.SourceBaselineEligibility sourceBaseline;
     private final cn.rvport.backend.source.baseline.SourceWorkspaceQueryService sourceWorkspaces;
     private final ReportAiBudget aiBudget;
+    private ReportEnhancementRepository enhancements; // 可选装配：增强摘要进 latest 端点
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setEnhancements(ReportEnhancementRepository enhancements) { this.enhancements=enhancements; }
     public ReportReviewGenerationService(ProjectAccessService access,ReportInputSelectionPolicy policy,ReviewWorkspaceRepository reviews,
             SourceRepository sources,ReportSourceSnapshotService sourceSnapshots,ReviewSnapshotFactory snapshots,ModelProfileService models,
             TaskService tasks,ReportRepository reports,ObjectMapper mapper,PlatformTransactionManager transactionManager,
@@ -206,9 +209,28 @@ public class ReportReviewGenerationService {
         result.put("regenerationBaseDraftVersion",base==null?null:base.version());
         var latest=reviews.latestGeneration(project);
         result.put("currentReportId",current); result.put("latestGenerationId",latest.orElse(null));
-        result.put("latestGeneration",latest.flatMap(reviews::runSummary).orElse(null));
-        result.put("currentReport",current==null?null:reviews.runSummary(current).orElse(null));
+        result.put("latestGeneration",latest.flatMap(reviews::runSummary).map(s->withEnhancementSummary(s,latest.orElse(null))).orElse(null));
+        result.put("currentReport",current==null?null:reviews.runSummary(current).map(s->withEnhancementSummary(s,current)).orElse(null));
         return result;
+    }
+    /** 面板增强计数（C3 接线）：读建议表实时汇总，无建议时不出键（前端 null 安全）。 */
+    private Map<String,Object> withEnhancementSummary(Map<String,Object> summary,UUID reportId) {
+        if(enhancements==null || reportId==null) return summary;
+        var counts=enhancements.summary(reportId);
+        if(counts.isEmpty()) return summary;
+        var value=new LinkedHashMap<String,Object>();
+        long keep=0,remove=0,adjust=0;
+        for(var entry:counts.entrySet()) {
+            String key=entry.getKey();
+            if(key.startsWith("keep")) keep+=((Number)entry.getValue()).longValue();
+            else if(key.startsWith("remove")) remove+=((Number)entry.getValue()).longValue();
+            else if(key.startsWith("adjust")) adjust+=((Number)entry.getValue()).longValue();
+        }
+        value.put("section","AI 增强");
+        value.put("counts",Map.of("KEEP",keep,"REMOVE",remove,"ADJUST",adjust));
+        value.put("removed",List.of()); // 清单在报告制品 enhancementSummary.removed，面板只消费计数
+        summary.put("enhancementSummary",value);
+        return summary;
     }
     private ReviewWorkspaceRepository.Draft regenerationBase(UUID project, ReportInputSelectionPolicy.Selection selected) {
         return reviews.currentReport(project).flatMap(reviews::draft)

@@ -135,6 +135,8 @@ class LiquibaseMigrationTests {
                 "report_enhancement_suggestions_state_check", "OVERTURNED");
         assertUniqueIndexExists(jdbcTemplate, "report_enhancement_suggestions_report_item_key");
         assertEnhancementDecisionTruthTable(jdbcTemplate);
+        // ai_enhancement 展示层列存在且可写（ADJUST 接受路径的真实 UPDATE，防止缺列回归）
+        assertEnhancementDisplayColumnUpdatable(jdbcTemplate);
 
         Integer adminCount = jdbcTemplate.queryForObject(
                 "select count(*) from users where username = 'admin'",
@@ -315,6 +317,33 @@ class LiquibaseMigrationTests {
             } catch (org.springframework.dao.DataIntegrityViolationException expected) {
                 jdbcTemplate.execute("rollback to savepoint enh_counterexample");
             }
+            status.setRollbackOnly();
+        });
+    }
+
+
+    /** 0146 补充：report_review_items.ai_enhancement 列存在；最小外键链内真实 UPDATE 一条 JSONB 后回滚。 */
+    private static void assertEnhancementDisplayColumnUpdatable(JdbcTemplate jdbcTemplate) {
+        var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbcTemplate.getDataSource());
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        transaction.executeWithoutResult(status -> {
+            UUID actor = jdbcTemplate.queryForObject("select id from users where username='admin'", UUID.class);
+            UUID project = UUID.randomUUID();
+            jdbcTemplate.update("insert into projects(id,name,stage,status,created_by) values(?,'enh-col','PROJECT_CREATED','ACTIVE',?)", project, actor);
+            UUID revision = UUID.randomUUID();
+            jdbcTemplate.update("insert into source_revisions(id,project_id,revision_type,is_active,created_by) values (?,?, 'ARCHIVE', true, ?)", revision, project, actor);
+            UUID report = UUID.randomUUID();
+            UUID reportTask = UUID.randomUUID();
+            jdbcTemplate.update("insert into tasks(id,project_id,type,status,input_snapshot,created_by) values (?,?, 'REPORT_GENERATE', 'SUCCEEDED', '{}'::jsonb, ?)", reportTask, project, actor);
+            jdbcTemplate.update("insert into reports(id,project_id,task_id,report_type,status,title,generated_by,source_revision_id) values (?,?,?,?,?,?,?,?)", report, project, reportTask, "EVALUATION", "SUCCEEDED", "列断言", actor, revision);
+            jdbcTemplate.update("insert into report_review_runs(report_id,project_id,source_revision_id,mode,context_hash,manifest,configuration_user_id,generation_sequence) values (?,?,?,?,?,?::jsonb,?,1)", report, project, revision, "STANDARD", "col-hash", "{}", actor);
+            jdbcTemplate.update("insert into report_review_drafts(report_id,writable) values (?,true)", report);
+            UUID item = UUID.randomUUID();
+            jdbcTemplate.update("insert into report_review_items(id,report_id,origin,source_type,source_run_id,source_ref_id,identity_hash,evidence_hash,original_snapshot,review_state,title,title_en,inheritance,created_by) values (?,?,?,?,?,?,?,?,?::jsonb,'PENDING_REVIEW','条目','Item','{}'::jsonb,?)", item, report, "SCANNER", "KB_FINDING", report, item, "i", "e", "{}", actor);
+            jdbcTemplate.update("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
+                    "{\"severity\":\"low\"}", report, item);
+            String written = jdbcTemplate.queryForObject("select ai_enhancement::text from report_review_items where id=?", String.class, item);
+            org.assertj.core.api.Assertions.assertThat(written).contains("low");
             status.setRollbackOnly();
         });
     }

@@ -29,9 +29,8 @@ public class ReportEnhancementRepository {
         for (var s : suggestions) {
             dsl.execute("""
                 insert into report_enhancement_suggestions(id,report_id,item_id,verdict,confidence,reason,reason_en,source_refs,adjustment,state)
-                values (?,?,?,?,?,?,?,?,?::jsonb,'PROPOSED')
-                on conflict (report_id,item_id) do update set verdict=excluded.verdict,confidence=excluded.confidence,
-                    reason=excluded.reason,reason_en=excluded.reason_en,source_refs=excluded.source_refs,adjustment=excluded.adjustment
+                values (?,?,?,?,?,?,?,?::jsonb,?::jsonb,'PROPOSED')
+                on conflict (report_id,item_id) do nothing
                 """, UUID.randomUUID(), reportId, s.itemId(), s.verdict().name(), s.confidence(),
                 s.reason(), s.reasonEn(), json(s.sourceRefs()), s.adjustment() == null ? null : json(s.adjustment()));
         }

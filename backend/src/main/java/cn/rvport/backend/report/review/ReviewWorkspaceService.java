@@ -43,6 +43,10 @@ public class ReviewWorkspaceService {
         try { return ReviewState.valueOf(String.valueOf(old.get("reviewState"))); }
         catch (RuntimeException ex) { return ReviewState.PENDING_REVIEW; }
     }
+    private static ReviewState decisionRestoreStateOf(Map<String,Object> old) {
+        try { return ReviewState.valueOf(String.valueOf(old.get("restoreState"))); }
+        catch (RuntimeException ex) { return ReviewState.PENDING_REVIEW; }
+    }
     private static String text(Object value) { return value==null?"":String.valueOf(value); }
     /** 工作台条目装配：PROPOSED/ACCEPTED 建议随条目返回（OVERTURNED 由 repository 决定可见性）。 */
     public java.util.Optional<ReportEnhancementSuggestion> enhancementOf(UUID report,UUID itemId) {
@@ -68,9 +72,11 @@ public class ReviewWorkspaceService {
                 var suggestion=enhancements.suggestionOf(report,item.id()).orElseThrow(()->missing("REPORT_ENHANCEMENT_NOT_PROPOSED"));
                 enhancements.decide(report,item.id(),accept,actor);
                 if(accept && suggestion.verdict()==EnhancementVerdict.REMOVE) {
-                    // 人工接受 REMOVE：条目 EXCLUDED，exclusion_reason 记 AI 理由（人决策、AI 建议，审计可溯）
+                    // 人工接受 REMOVE：条目 EXCLUDED，exclusion_reason 记 AI 理由（人决策、AI 建议，审计可溯）。
+                    // 已 EXCLUDED 条目保持既有 restore_state（0134 CHECK 要求 EXCLUDED 的 restore_state 非空）。
+                    var current=decisionStateOf(old);
                     var decision=new ReviewDecision(ReviewState.EXCLUDED,
-                            text(old.get("reviewState")).equals(ReviewState.EXCLUDED.name())?null:decisionStateOf(old),suggestion.reason());
+                            current==ReviewState.EXCLUDED?decisionRestoreStateOf(old):current,suggestion.reason());
                     repository.updateDecision(report,item.id(),decision,suggestion.reasonEn());
                 } else if(accept && suggestion.verdict()==EnhancementVerdict.ADJUST && suggestion.adjustment()!=null) {
                     // 人工接受 ADJUST：仅展示层合并，original_snapshot 不动
@@ -170,6 +176,7 @@ public class ReviewWorkspaceService {
         var draft=authorized(report,actor,admin);
         var response=new LinkedHashMap<>(repository.item(report,item).orElseThrow(()->missing("REPORT_REVIEW_ITEM_NOT_FOUND")));
         response.putAll(displayFields(response));
+        enhancements.suggestionOf(report,item).ifPresent(value->response.put("enhancement",value));
         response.put("draftVersion",draft.version()); response.putAll(availability(draft)); return response;
     }
 
@@ -179,9 +186,13 @@ public class ReviewWorkspaceService {
         if(query.draftVersion()!=null && query.draftVersion()!=draft.version()) throw conflict("REPORT_DRAFT_CONFLICT");
         var filtered=repository.page(report,query);
         var page=filtered.page();
+        Map<UUID,ReportEnhancementSuggestion> suggestions=enhancements.listByReport(report);
         Map<String,Object> response=summary(draft);
         response.put("filteredSummary",filtered.summary());
-        response.put("items",page.items().stream().map(row->{var result=new LinkedHashMap<>(row); result.putAll(displayFields(row)); return result;}).toList()); response.put("total",page.total()); response.put("page",page.page());
+        response.put("items",page.items().stream().map(row->{var result=new LinkedHashMap<>(row); result.putAll(displayFields(row));
+            var suggestion=suggestions.get(row.get("id"));
+            if(suggestion!=null) result.put("enhancement",suggestion);
+            return result;}).toList()); response.put("total",page.total()); response.put("page",page.page());
         response.put("pageSize",page.pageSize()); response.put("hasMore",page.hasMore()); response.put("draftVersion",draft.version());
         return response;
     }

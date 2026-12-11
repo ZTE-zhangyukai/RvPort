@@ -171,6 +171,7 @@ export default function ReviewItemEvidence({
           {item.enhancement && item.enhancement.state !== 'OVERTURNED' && item.enhancement.verdict !== 'KEEP' ? (
             <EnhancementCard
               enhancement={item.enhancement}
+              currentRiskLevel={item.riskLevel}
               onAccept={() => onAcceptEnhancement?.(item.enhancement!.itemId)}
               onOverturn={() => onOverturnEnhancement?.(item.enhancement!.itemId)}
             />

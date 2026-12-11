@@ -66,8 +66,9 @@ public class ReportReviewPublication {
         }
         for(var result:reviewed.results()) dsl.execute("insert into report_ai_review_results(report_id,attempt_id,input_id,verdict,result) values(?,?,?,?,?::jsonb)",
                 report,attempt,result.inputId(),result.verdict().name(),reviews.json(result));
-        // AI 增强建议落库：仅 PROPOSED，人工处置走 ReviewWorkspaceService.patch 新动作
-        if(enhancements!=null) enhancements.replaceProposals(report,reviewed.enhancements());
+        // AI 增强建议落库：仅 PROPOSED，人工处置走 ReviewWorkspaceService.patch 新动作。
+        // 检查点续跑的批次不重放增强结论（I3）：残缺建议集静默入库比跳过更危险——保留上一次完整运行的 PROPOSED。
+        if(enhancements!=null && !reviewed.enhancementsIncomplete()) enhancements.replaceProposals(report,reviewed.enhancements());
         reviews.finish(report,current?"CURRENT":"HISTORICAL_CONTEXT_CHANGED",reviewed.summary());
         var saved=new LinkedHashMap<>(summary); saved.put("aiSummary",reviewed.summary()); saved.put("organizationAvailable",true);
         if(manifest.sourceMetadata()!=null) saved.put("sourceMetadata",manifest.sourceMetadata());
