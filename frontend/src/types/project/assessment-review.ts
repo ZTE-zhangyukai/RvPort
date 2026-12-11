@@ -32,7 +32,7 @@ export interface EnhancementSuggestionAdjustment {
 
 export interface EnhancementSuggestion {
   itemId: string
-  verdict: 'KEEP' | 'REMOVE' | 'ADJUST'
+  verdict: 'KEEP' | 'REMOVE' | 'ADJUST' | 'INSERT'
   confidence: number
   reason: string
   reasonEn: string
@@ -212,6 +212,7 @@ export type ReviewPatchItem =
   | { id: string; action: 'INCLUDE' | 'RESTORE' }
   | { id: string; action: 'EXCLUDE'; reason: string; reasonEn?: string }
   | { id: string; action: 'ACCEPT_ENHANCEMENT' | 'OVERTURN_ENHANCEMENT' }
+  | { id: string; action: 'CONFIRM_INSERT' }
 export interface ReviewPatchRequest {
   expectedVersion: number
   items: ReviewPatchItem[]

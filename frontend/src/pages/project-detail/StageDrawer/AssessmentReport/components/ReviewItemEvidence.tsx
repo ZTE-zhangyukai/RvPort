@@ -176,6 +176,7 @@ export default function ReviewItemEvidence({
               onOverturn={() => onOverturnEnhancement?.(item.enhancement!.itemId)}
             />
           ) : null}
+          {item.enhancement && item.enhancement.state === 'PROPOSED' && item.enhancement.verdict === 'INSERT' ? null : null}
           {item.manualDetails ? (
             <section className={browserStyles.evidenceSection}>
               <h4>人工说明</h4>

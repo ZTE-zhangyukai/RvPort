@@ -14,7 +14,8 @@ interface Props {
 const VERDICT_LABEL: Record<EnhancementSuggestion['verdict'], string> = {
   KEEP: 'KEEP',
   REMOVE: 'REMOVE',
-  ADJUST: 'ADJUST'
+  ADJUST: 'ADJUST',
+  INSERT: 'INSERT'
 }
 
 /** AI 增强建议卡：verdict 徽标 + 置信度 + 双语理由 + 证据引用 + 处置动作（仅 PROPOSED）。 */
@@ -38,6 +39,9 @@ export function EnhancementCard({ enhancement, currentRiskLevel, onAccept, onOve
         </p>
       ) : null}
       {enhancement.verdict === 'REMOVE' ? <p className={styles.diff}>建议从报告中剔除该条目</p> : null}
+      {enhancement.verdict === 'INSERT' ? (
+        <p className={styles.diff}>建议作为新问题条目插入报告（AI 增强扫描新发现）</p>
+      ) : null}
       <p className={styles.reason}>{enhancement.reason}</p>
       <p className={styles.reasonEn}>{enhancement.reasonEn}</p>
       {enhancement.sourceRefs.length > 0 ? (

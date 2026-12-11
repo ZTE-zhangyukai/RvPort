@@ -404,7 +404,9 @@ export default function AssessmentReviewBrowser({
               browser.selectEvidenceLocation(location)
               showSourcePane()
             }}
-            onAcceptEnhancement={(itemId) => actions.submit([itemId], 'ACCEPT_ENHANCEMENT')}
+            onAcceptEnhancement={(itemId) =>
+              actions.submit([itemId],
+                browser.detail.data?.enhancement?.verdict === 'INSERT' ? 'CONFIRM_INSERT' : 'ACCEPT_ENHANCEMENT')}
             onOverturnEnhancement={(itemId) => actions.submit([itemId], 'OVERTURN_ENHANCEMENT')}
             actions={
               !readOnly && browser.detail.data ? (
