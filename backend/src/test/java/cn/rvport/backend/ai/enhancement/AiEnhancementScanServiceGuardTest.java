@@ -6,8 +6,16 @@ import cn.rvport.backend.task.TaskCreateCommand;
 import cn.rvport.backend.task.TaskResponse;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import cn.rvport.backend.ai.migration.executor.AiMigrationExecutorProperties;
+import cn.rvport.backend.worker.TaskExecutionContext;
+import cn.rvport.backend.task.TaskService;
+import java.time.Duration;
 
 import java.util.Map;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
@@ -124,5 +132,64 @@ class AiEnhancementScanServiceGuardTest {
                 new com.fasterxml.jackson.databind.ObjectMapper(), null);
         service.create(pid, scanId, actor);
         verify(repo).createRun(any(), eq(pid), eq(scanId), eq(taskId), eq(revision), eq(actor));
+    }
+
+    @Test
+    void createRejectsCrossProjectScanRun() {
+        var dsl = mock(DSLContext.class);
+        var fetch = mock(org.jooq.Record.class);
+        when(dsl.fetchOne(anyString(), org.mockito.ArgumentMatchers.<Object>any())).thenReturn(fetch);
+        when(fetch.get("project_id", UUID.class)).thenReturn(UUID.randomUUID()); // 不同的项目
+        var service = new AiEnhancementScanService(mock(AiEnhancementScanRepository.class), mock(TaskService.class),
+                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        assertThatThrownBy(() -> service.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("KB_SCAN_RUN_NOT_FOUND"));
+    }
+
+    @Test
+    void executeMarksFailedWithOutputInvalidAndWritesBack(@TempDir Path temp) throws Exception {
+        var runId = UUID.randomUUID(); var scanRunId = UUID.randomUUID();
+        var runtime = mock(AiEnhancementScanRuntime.class);
+        var repo = mock(AiEnhancementScanRepository.class);
+        var bridge = mock(ReportEnhancementBridge.class);
+        var dsl = mock(DSLContext.class);
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root8"));
+        // runtime mock 返回一个不可解析的文件 → OUTPUT_INVALID → FAILED 回写
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+                .thenAnswer(invocation -> {
+                    Path ws = invocation.getArgument(0);
+                    Files.createDirectories(ws.resolve("output"));
+                    Path f = ws.resolve("output/scan-result-enhanced.json");
+                    Files.writeString(f, "{ broken json");
+                    return f;
+                });
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repo.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var context = mock(TaskExecutionContext.class);
+        when(context.publish(any())).thenAnswer(c -> ((java.util.function.Supplier<?>) c.getArgument(0)).get());
+        // SCAN_RESULT_JSON artifact + 字节流 stub（loadScanResult 需要）
+        var artifactRow = mock(org.jooq.Record.class);
+        var artifactId = UUID.randomUUID();
+        when(dsl.fetchOne(contains("kb_scan_artifacts"), any(UUID.class))).thenReturn(artifactRow);
+        when(artifactRow.get("stored_artifact_id", UUID.class)).thenReturn(artifactId);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var resource = mock(org.springframework.core.io.Resource.class);
+        when(artifacts.download(artifactId)).thenReturn(
+                new cn.rvport.backend.artifact.StoredArtifactResource(null, resource));
+        when(resource.getInputStream()).thenReturn(
+                new java.io.ByteArrayInputStream("{\"schemaVersion\":\"2.0\"}".getBytes()));
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), UUID.randomUUID(),
+                "AI_ENHANCE_SCAN", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, UUID.randomUUID(),
+                null, null, null, null, 60, null, null, 0));
+        // 桥接返回（SUCCEEDED 路径仅用于 markFinished 参数一致；本测试断言 OUTPUT_INVALID 回写）
+        var service = new AiEnhancementScanService(repo, mock(TaskService.class),
+                runtime, bridge, artifacts, dsl, new com.fasterxml.jackson.databind.ObjectMapper(),
+                new AiMigrationExecutorProperties("container", "img", "vol",
+                        Duration.ofMinutes(10), 1, "url", "master", wsRoot.toString(), null,
+                        wsRoot.toString(), wsRoot.toString()));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_INVALID");
+        verify(repo).markFinished(eq(runId), eq("FAILED"), eq("AI_ENHANCE_SCAN_OUTPUT_INVALID"), eq(false), isNull());
     }
 }

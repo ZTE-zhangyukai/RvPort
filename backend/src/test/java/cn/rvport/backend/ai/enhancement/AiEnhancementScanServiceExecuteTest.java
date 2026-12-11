@@ -111,4 +111,74 @@ class AiEnhancementScanServiceExecuteTest {
                     return file;
                 });
     }
+
+    @Test
+    void executeRejectsWhenRunLookupEmpty(@TempDir Path temp) throws Exception {
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root3"));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), UUID.randomUUID() /* 不存在的 runId */, scanRunId, null);
+        var service = serviceWith(properties(wsRoot));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AI_ENHANCE_SCAN_RUN_LOOKUP_EMPTY");
+    }
+
+    @Test
+    void executeLocateSourceSnapshotReturnsNullWhenWorkspaceMissing(@TempDir Path temp) throws Exception {
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root4"));
+        // sourceRevisionId null → locateSourceSnapshot 返回 null（技能仅用内嵌 context）
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out4")));
+        var service = serviceWith(properties(wsRoot));
+        int bridged = service.execute(input, context);
+        assertThat(bridged).isEqualTo(3);
+    }
+
+    @Test
+    void executeMapsUnprefixedFailureToInternalError(@TempDir Path temp) throws Exception {
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root5"));
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+                .thenThrow(new IOException("some unexpected io failure"));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(IOException.class);
+        verify(repository).markFinished(eq(runId), eq("FAILED"), eq("AI_ENHANCE_SCAN_INTERNAL_ERROR"), eq(false), isNull());
+    }
+
+    @Test
+    void executeInsertCarriesFindingBodyInAdjustment(@TempDir Path temp) throws Exception {
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root6"));
+        var insertBody = new ReportEnhancementSuggestion(UUID.randomUUID(),
+                cn.rvport.backend.report.review.EnhancementVerdict.INSERT, new java.math.BigDecimal("0.8"),
+                "新发现", "new finding", List.of(),
+                new ReportEnhancementSuggestion.Adjustment("{\"id\":\"enh-1\"}", null, null, null, null), "PROPOSED");
+        when(bridge.newFindings(any(), anyList())).thenReturn(List.of(insertBody));
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out7")));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        int bridged = service.execute(input, context);
+        assertThat(bridged).isEqualTo(4); // removed 1 + keep 2 + insert 1
+    }
+
+    @Test
+    void executeUsesWorkspaceSnapshotWhenReadyDirectoryPresent(@TempDir Path temp) throws Exception {
+        // locateSourceSnapshot：source_workspaces READY 行 + repository_path 指向存在的目录 → 传入快照
+        var repoDir = Files.createDirectory(temp.resolve("snapshot"));
+        Files.writeString(repoDir.resolve("marker.c"), "int marker;");
+        var wsRoot = Files.createDirectory(temp.resolve("ws-root9"));
+        var revision = UUID.randomUUID();
+        var wsRow = mock(org.jooq.Record.class);
+        when(dsl.fetchOne(contains("source_workspaces"), any(UUID.class))).thenReturn(wsRow);
+        when(wsRow.get("repository_path", String.class)).thenReturn(repoDir.toString());
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out9")));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, revision);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        int bridged = service.execute(input, context);
+        assertThat(bridged).isEqualTo(3);
+        // 运行时收到含 marker.c 的快照（projectInput 被调用过）
+        verify(runtime).projectInput(any(Path.class), any(byte[].class), eq(repoDir));
+    }
 }

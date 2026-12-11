@@ -118,4 +118,72 @@ class AiEnhancementBridgeTests {
             assertThat(inserts.getFirst().adjustment().severity()).contains("enh-new-1");
         }
     }
+
+    @Test
+    void evidenceVariantsMapAllQuoteReadingCombinations() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var finding = mapper.readTree("""
+                {"id":"x","conclusion":{"suggestion":"sg","suggestion_en":"sg"},
+                 "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"needs_migration",
+                 "evidence":[
+                   {"source":"fact.primaryLocation","lines":"1","quote":"","reading":"只有读法"},
+                   {"source":"occurrences[0].location","lines":"2","quote":"只有摘录","reading":""}
+                 ]}}}
+                """);
+            var s = bridge.toSuggestion(finding, "KEEP");
+            assertThat(s.reason()).contains("只有读法").contains("只有摘录");
+        }
+    }
+
+    @Test
+    void insertSkipsInputIdsAndBlankAndReviewed() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[
+                 {"id":"in-input","conclusion":{}},
+                 {"id":"","conclusion":{}},
+                 {"id":"reviewed","extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"KEEP"}},"conclusion":{}},
+                 {"id":"real-new","conclusion":{"suggestion":"s","suggestion_en":"s"}}
+                ],"diagnostics":[]}
+                """);
+            var inserts = bridge.newFindings(doc, List.of("in-input"));
+            assertThat(inserts).hasSize(1);
+            assertThat(inserts.getFirst().itemId()).isEqualTo(UUID.nameUUIDFromBytes("real-new".getBytes()));
+        }
+    }
+
+    @Test
+    void bridgeSkipsFindingsWithoutReviewExtension() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[{"id":"no-ext","conclusion":{}}],"diagnostics":[]}
+                """);
+            db.enqueueRows(1); // delete（无建议 insert）
+            var result = bridge.bridge(UUID.randomUUID(), List.of(doc.path("findings").get(0)));
+            assertThat(result.removedCount()).isZero();
+            assertThat(result.keepCount()).isZero();
+            db.verifyComplete();
+        }
+    }
+
+    @Test
+    void toSuggestionHandlesNullFindingInInsertAdjustment() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var finding = mapper.readTree("""
+                {"id":"y","conclusion":{"suggestion":"s","suggestion_en":"s"},
+                 "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"needs_migration","evidence":[]}}}
+                """);
+            var s = bridge.toSuggestion(finding, "INSERT");
+            assertThat(s.adjustment()).isNotNull();
+            assertThat(s.adjustment().severity()).contains("id");
+        }
+    }
 }

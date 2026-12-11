@@ -102,4 +102,25 @@ class AiEnhancementScanRuntimeTests {
         assertThat(Files.isRegularFile(resultFile)).isTrue();
         assertThat(Files.isRegularFile(workspace.resolve(".prompt.txt"))).isTrue();
     }
+
+    @Test
+    void executePropagatesInterruptedException(@TempDir Path temp) throws Exception {
+        Path workspace = Files.createDirectory(temp.resolve("ws6"));
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                .thenThrow(new InterruptedException("interrupted"));
+        var runtime = runtimeWith(properties());
+        assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none()))
+                .isInstanceOf(InterruptedException.class);
+    }
+
+    @Test
+    void executeFailsWhenExecutorUnavailable(@TempDir Path temp) throws Exception {
+        var runtime = new AiEnhancementScanRuntime(null, properties(), new ObjectMapper());
+        Path workspace = Files.createDirectory(temp.resolve("ws7"));
+        assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none()))
+                .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_EXECUTOR_UNAVAILABLE");
+    }
 }

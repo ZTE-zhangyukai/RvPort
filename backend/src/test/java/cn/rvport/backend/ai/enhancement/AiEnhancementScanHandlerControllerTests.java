@@ -61,4 +61,16 @@ class AiEnhancementScanHandlerControllerTests {
         assertThat(response.getBody().data()).containsEntry("status", "PENDING");
         verify(service).detail(projectId, runId, actor, false);
     }
+
+    @Test
+    void handlerRestoresInterruptFlagOnInterruption() throws Exception {
+        var handler = new AiEnhancementScanHandler(service);
+        var context = mock(TaskExecutionContext.class);
+        when(context.input(AiEnhancementScanInput.class)).thenReturn(new AiEnhancementScanInput(
+                projectId, runId, scanRunId, null));
+        when(service.execute(any(), any())).thenThrow(new InterruptedException("interrupted"));
+        assertThatThrownBy(() -> handler.handle(context))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(java.lang.Thread.interrupted()).isTrue(); // 中断标志被恢复
+    }
 }

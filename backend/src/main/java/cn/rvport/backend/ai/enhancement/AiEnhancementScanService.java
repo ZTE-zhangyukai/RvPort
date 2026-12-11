@@ -109,7 +109,12 @@ public class AiEnhancementScanService {
             Path resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(context.task().id(), input.runId()),
                     context, ExecutorContainerService.CancellationToken.none());
             // 桥接：enhance-review extensions → 建议表（PROPOSED 覆盖语义）
-            JsonNode enhanced = mapper.readTree(java.nio.file.Files.readString(resultFile));
+            JsonNode enhanced;
+            try {
+                enhanced = mapper.readTree(java.nio.file.Files.readString(resultFile));
+            } catch (IOException parseFailure) {
+                throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID", parseFailure);
+            }
             var findings = new java.util.ArrayList<JsonNode>();
             enhanced.path("findings").forEach(findings::add);
             var bridged = bridge.bridge(input.runId(), findings);

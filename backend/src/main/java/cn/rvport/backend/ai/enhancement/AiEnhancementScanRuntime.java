@@ -116,13 +116,16 @@ public class AiEnhancementScanRuntime {
                     : "AI_ENHANCE_SCAN_EXECUTOR_FAILED exit=" + result.exitCode());
         }
         // 结论文件权威：校验器语义由技能侧终检承担，这里做最小合法性（可解析 + schemaVersion 2.0）
+        com.fasterxml.jackson.databind.JsonNode root;
         try {
-            var root = mapper.readTree(Files.readString(resultFile, StandardCharsets.UTF_8));
-            if (!"2.0".equals(root.path("schemaVersion").asText())) {
-                throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID");
-            }
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            root = mapper.readTree(Files.readString(resultFile, StandardCharsets.UTF_8));
+        } catch (Exception ex) {
+            // JsonParseException/JsonProcessingException 均继承 IOException——产物解析失败统一转
+            // OUTPUT_INVALID（技能校验器终检为权威，这里只做最小合法性）。
             throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID", ex);
+        }
+        if (!"2.0".equals(root.path("schemaVersion").asText())) {
+            throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID");
         }
         return resultFile;
     }
