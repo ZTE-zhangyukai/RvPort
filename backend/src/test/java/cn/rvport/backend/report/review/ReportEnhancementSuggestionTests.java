@@ -57,4 +57,39 @@ class ReportEnhancementSuggestionTests {
         ReportEnhancementSuggestion s = ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(json));
         assertThat(s.adjustment()).isNull();
     }
+
+    @Test
+    void fromJsonRejectsBlankOrNonTextualRequiredText() throws Exception {
+        assertThatThrownBy(() -> ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(
+                """
+                {"verdict":"KEEP","confidence":0.5,"reason":"","reasonEn":"e","sourceRefs":[]}
+                """))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(
+                """
+                {"verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"","sourceRefs":[]}
+                """))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(
+                """
+                {"verdict":"KEEP","confidence":0.5,"reason":42,"reasonEn":"e","sourceRefs":[]}
+                """))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(
+                """
+                {"verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":"not-array"}
+                """))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void fromJsonMapsPartialAdjustmentFieldsAsNull() throws Exception {
+        String json = """
+            {"verdict":"ADJUST","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":["a"],
+             "adjustment":{"severity":"low","actionable":null,"blocking":null,"suggestion":null,"suggestionEn":null,"extra":1}}
+            """;
+        ReportEnhancementSuggestion s = ReportEnhancementSuggestion.fromJson(UUID.randomUUID(), mapper.readTree(json));
+        assertThat(s.adjustment()).isNotNull();
+        assertThat(s.adjustment().severity()).isEqualTo("low");
+        assertThat(s.adjustment().actionable()).isNull();
+        assertThat(s.adjustment().blocking()).isNull();
+        assertThat(s.adjustment().suggestion()).isNull();
+    }
 }
+

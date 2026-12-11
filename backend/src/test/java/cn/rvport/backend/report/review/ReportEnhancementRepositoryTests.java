@@ -94,4 +94,120 @@ class ReportEnhancementRepositoryTests {
             db.verifyComplete();
         }
     }
+
+    @Test void fromRowMapsNullJsonbUnknownVerdictAndAdjustmentVariants() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var fields=new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("item_id",UUID.class),
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("confidence",java.math.BigDecimal.class),
+                    org.jooq.impl.DSL.field("reason",String.class),
+                    org.jooq.impl.DSL.field("reason_en",String.class),
+                    org.jooq.impl.DSL.field("source_refs",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("adjustment",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("state",String.class)};
+            // null refs + adjustment null; unknown verdict row must be skipped (defensive)
+            var record=db.result(fields,
+                new Object[]{UUID.randomUUID(),"KEEP",new java.math.BigDecimal("0.5"),"r","e",null,null,"PROPOSED"},
+                new Object[]{UUID.randomUUID(),"WEIRD",new java.math.BigDecimal("0.5"),"r","e",null,null,"PROPOSED"});
+            db.enqueueResult(record);
+            var byItem=repo.listByReport(report);
+            assertThat(byItem).hasSize(1);
+            var only=byItem.values().iterator().next();
+            assertThat(only.sourceRefs()).isEmpty();
+            assertThat(only.adjustment()).isNull();
+            db.verifyComplete();
+        }
+    }
+
+    @Test void fromRowParsesFullAdjustmentJson() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var fields=new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("item_id",UUID.class),
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("confidence",java.math.BigDecimal.class),
+                    org.jooq.impl.DSL.field("reason",String.class),
+                    org.jooq.impl.DSL.field("reason_en",String.class),
+                    org.jooq.impl.DSL.field("source_refs",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("adjustment",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("state",String.class)};
+            var item=UUID.randomUUID();
+            var record=db.result(fields, new Object[]{item,"ADJUST",new java.math.BigDecimal("0.7"),"r","e",
+                    org.jooq.JSONB.valueOf("[\"source:a:1\"]"),
+                    org.jooq.JSONB.valueOf("{\"severity\":\"low\",\"actionable\":false,\"blocking\":true,\"suggestion\":\"s\",\"suggestionEn\":\"s\"}"),
+                    "ACCEPTED"});
+            db.enqueueResult(record);
+            var s=repo.listByReport(report).get(item);
+            assertThat(s.state()).isEqualTo("ACCEPTED");
+            assertThat(s.sourceRefs()).containsExactly("source:a:1");
+            assertThat(s.adjustment().actionable()).isFalse();
+            assertThat(s.adjustment().blocking()).isTrue();
+            db.verifyComplete();
+        }
+    }
+
+    @Test void replaceProposalsBindsNullAdjustmentForKeep() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            db.enqueueRows(1);db.enqueueRows(1);
+            repo.replaceProposals(report,List.of(suggestion(UUID.randomUUID(),EnhancementVerdict.KEEP)));
+            assertThat(db.lastExecution().bindings()).anyMatch(java.util.Objects::isNull);
+            db.verifyComplete();
+        }
+    }
+
+    @Test void decideOverturnsProposedOnce() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();var item=UUID.randomUUID();var actor=UUID.randomUUID();
+            db.enqueueRows(1);
+            repo.decide(report,item,false,actor);
+            assertThat(db.lastExecution().bindings()).containsExactly("OVERTURNED",actor,report,item);
+            db.verifyComplete();
+        }
+    }
+
+    @Test void summaryEmptyReportYieldsEmptyMap() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var fields=new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("state",String.class),
+                    org.jooq.impl.DSL.field("cnt",Integer.class)};
+            db.enqueueResult(db.result(fields));
+            assertThat(repo.summary(report)).isEmpty();
+            db.verifyComplete();
+        }
+    }
+
+    @Test void fromRowHandlesMissingAdjustmentKeys() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var fields=new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("item_id",UUID.class),
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("confidence",java.math.BigDecimal.class),
+                    org.jooq.impl.DSL.field("reason",String.class),
+                    org.jooq.impl.DSL.field("reason_en",String.class),
+                    org.jooq.impl.DSL.field("source_refs",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("adjustment",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("state",String.class)};
+            var item=UUID.randomUUID();
+            // adjustment object with missing and null keys mixed; refs array present
+            var record=db.result(fields, new Object[]{item,"ADJUST",new java.math.BigDecimal("0.6"),"r","e",
+                    org.jooq.JSONB.valueOf("[]"),
+                    org.jooq.JSONB.valueOf("{\"actionable\":true,\"suggestionEn\":null}"),
+                    "PROPOSED"});
+            db.enqueueResult(record);
+            var s=repo.listByReport(report).get(item);
+            assertThat(s.adjustment().severity()).isNull();
+            assertThat(s.adjustment().actionable()).isTrue();
+            assertThat(s.adjustment().blocking()).isNull();
+            assertThat(s.adjustment().suggestion()).isNull();
+            assertThat(s.adjustment().suggestionEn()).isNull();
+            db.verifyComplete();
+        }
+    }
 }
+

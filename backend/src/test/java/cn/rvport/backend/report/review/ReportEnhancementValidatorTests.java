@@ -133,4 +133,159 @@ class ReportEnhancementValidatorTests {
         assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed("source:key:hash:1-1"), doc))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void rejectNullOrMalformedDocuments() {
+        var validator = new ReportEnhancementValidator();
+        var ids = List.of(id1);
+        assertThatThrownBy(() -> validator.validate(ids, allowed(), null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(ids, allowed(), doc("[]"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(ids, allowed(), doc("{}"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(ids, allowed(), doc(
+                "{\"enhancements\":{}}"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectDuplicateExpectedIds() {
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1, id1), allowed(), doc(
+                "{\"enhancements\":[],\"skipped\":[]}"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectNonObjectRowsEverywhere() {
+        var validator = new ReportEnhancementValidator();
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(
+                "{\"enhancements\":[\"x\"],\"skipped\":[]}"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(
+                "{\"enhancements\":[],\"skipped\":[\"y\"]}"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectSkippedDuplicateOrUnknownOrConflictingEnhancement() {
+        var validator = new ReportEnhancementValidator();
+        // skipped duplicate id
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc("""
+            {"enhancements":[],"skipped":[{"findingId":"%s","reason":"a"},{"findingId":"%s","reason":"b"}]}
+            """.formatted(id1, id1)))).isInstanceOf(IllegalArgumentException.class);
+        // skipped unknown id
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(
+                """
+                {"enhancements":[],"skipped":[{"findingId":"%s","reason":"a"}]}
+                """
+                .formatted(UUID.randomUUID())))).isInstanceOf(IllegalArgumentException.class);
+        // same id in skipped AND enhancements
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc("""
+            {"enhancements":[{"findingId":"%s","verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":[],"adjustment":null}],
+             "skipped":[{"findingId":"%s","reason":"dup"}]}
+            """.formatted(id1, id1)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectEnhancementRowMissingNonTextFindingId() {
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed(), doc(
+                "{\"enhancements\":[{\"findingId\":42,\"verdict\":\"KEEP\",\"confidence\":0.5,\"reason\":\"r\",\"reasonEn\":\"e\",\"sourceRefs\":[],\"adjustment\":null}],\"skipped\":[]}")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectNonNumericConfidenceAndNonStringRefs() {
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed(), doc(
+                """
+                {"enhancements":[{"findingId":"%s","verdict":"KEEP","confidence":"high","reason":"r","reasonEn":"e","sourceRefs":[],"adjustment":null}],"skipped":[]}
+                """
+                .formatted(id1)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed(), doc(
+                """
+                {"enhancements":[{"findingId":"%s","verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":[42],"adjustment":null}],"skipped":[]}
+                """
+                .formatted(id1)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectBlankReasonsAndMissingSourceRefsArray() {
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed(), doc(
+                """
+                {"enhancements":[{"findingId":"%s","verdict":"KEEP","confidence":0.5,"reason":" ","reasonEn":"e","sourceRefs":[],"adjustment":null}],"skipped":[]}
+                """
+                .formatted(id1)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ReportEnhancementValidator().validate(List.of(id1), allowed(), doc(
+                """
+                {"enhancements":[{"findingId":"%s","verdict":"REMOVE","confidence":0.5,"reason":"r","reasonEn":"e","adjustment":null}],"skipped":[]}
+                """
+                .formatted(id1)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void acceptsAdjustWithEachMutableFieldCombination() {
+        var validator = new ReportEnhancementValidator();
+        var ref = "source:key:hash:1-1";
+        for (String adjustment : new String[]{
+                "{\"severity\":\"low\"}",
+                "{\"actionable\":true}",
+                "{\"blocking\":false}",
+                "{\"suggestion\":\"s\",\"suggestionEn\":\"s\"}",
+                "{\"severity\":\"low\",\"actionable\":true,\"blocking\":true}"}) {
+            var doc = doc("""
+                {"enhancements":[{"findingId":"%s","verdict":"ADJUST","confidence":0.5,"reason":"r","reasonEn":"e",
+                 "sourceRefs":["%s"],"adjustment":%s}],"skipped":[]}
+                """.formatted(id1, ref, adjustment));
+            assertThat(validator.validate(List.of(id1), allowed(ref), doc)).hasSize(1);
+        }
+    }
+
+    @Test
+    void rejectMalformedVerdictUuidAndDuplicateEnhancementRows() {
+        var validator = new ReportEnhancementValidator();
+        // duplicate id across two enhancement rows
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc("""
+            {"enhancements":[
+              {"findingId":"%s","verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":[],"adjustment":null},
+              {"findingId":"%s","verdict":"KEEP","confidence":0.6,"reason":"r2","reasonEn":"e2","sourceRefs":[],"adjustment":null}
+            ],"skipped":[]}
+            """.formatted(id1, id1)))).isInstanceOf(IllegalArgumentException.class);
+        // non-text findingId
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc("""
+            {"enhancements":[{"findingId":42,"verdict":"KEEP","confidence":0.5,"reason":"r","reasonEn":"e","sourceRefs":[],"adjustment":null}],"skipped":[]}
+            """))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectEachInvalidConfidenceAndReasonBranch() {
+        var validator = new ReportEnhancementValidator();
+        String template = """
+            {"enhancements":[{"findingId":"%s","verdict":"%s","confidence":%s,"reason":%s,"reasonEn":%s,"sourceRefs":[],"adjustment":null}],"skipped":[]}
+            """;
+        // confidence null (missing key), negative, >1
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc("""
+            {"enhancements":[{"findingId":"%s","verdict":"KEEP","reason":"r","reasonEn":"e","sourceRefs":[],"adjustment":null}],"skipped":[]}
+            """.formatted(id1)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "-0.1", "\"r\"", "\"e\"")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "1.1", "\"r\"", "\"e\"")))).isInstanceOf(IllegalArgumentException.class);
+        // reason null / blank, reasonEn null / blank
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "0.5", "null", "\"e\"")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "0.5", "\" \"", "\"e\"")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "0.5", "\"r\"", "null")))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(), doc(template.formatted(id1, "KEEP", "0.5", "\"r\"", "\" \"")))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectRemoveWithAdjustmentAndEachUnpairedAdjustmentField() {
+        var validator = new ReportEnhancementValidator();
+        var ref = "source:key:hash:1-1";
+        // REMOVE must not carry adjustment
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(ref), doc("""
+            {"enhancements":[{"findingId":"%s","verdict":"REMOVE","confidence":0.5,"reason":"r","reasonEn":"e",
+             "sourceRefs":["%s"],"adjustment":{"severity":"low"}}],"skipped":[]}
+            """.formatted(id1, ref)))).isInstanceOf(IllegalArgumentException.class);
+        // ADJUST: anyField partials — each single field alone is valid (covered by permutation test); unpaired suggestion:
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(ref), doc("""
+            {"enhancements":[{"findingId":"%s","verdict":"ADJUST","confidence":0.5,"reason":"r","reasonEn":"e",
+             "sourceRefs":["%s"],"adjustment":{"suggestion":"only-cn"}}],"skipped":[]}
+            """.formatted(id1, ref)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> validator.validate(List.of(id1), allowed(ref), doc("""
+            {"enhancements":[{"findingId":"%s","verdict":"ADJUST","confidence":0.5,"reason":"r","reasonEn":"e",
+             "sourceRefs":["%s"],"adjustment":{"suggestionEn":"only-en"}}],"skipped":[]}
+            """.formatted(id1, ref)))).isInstanceOf(IllegalArgumentException.class);
+        // KEEP with non-null sourceRefs is fine; KEEP with null sourceRefs element? already covered.
+    }
 }
