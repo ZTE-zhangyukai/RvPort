@@ -19,7 +19,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ReportAiReviewRuntime {
-    public record Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary) { }
+    public record Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements) {
+        public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary) { this(results,summary,List.of()); }
+    }
     private final ModelProfileService models;
     private final AgentRuntimeAdapterRegistry adapters;
     private final StoredArtifactService artifacts;
@@ -61,14 +63,14 @@ public class ReportAiReviewRuntime {
             }
             if(existing!=null)cached.put(index,existing);
         }
-        List<AiReviewValidator.Result> results=new ArrayList<>();long localSeconds=0;int validatedBatches=0;
+        List<AiReviewValidator.Result> results=new ArrayList<>();List<ReportEnhancementSuggestion> enhancements=new ArrayList<>();long localSeconds=0;int validatedBatches=0;
         try(var workspace=new ReportAiWorkspace(mapper,budget,context)) {
             workspace.prepare(manifest,plan,artifacts);
             for(int index=0;index<plan.batches().size();index++) {
                 context.throwIfCancellationRequested();requireConfiguration(manifest,selection,context,configurationDigest);
-                var items=plan.batches().get(index);List<AiReviewValidator.Result> batch;
+                var items=plan.batches().get(index);BatchOutput batch;
                 if(cached.containsKey(index)) {
-                    batch=validated(items,workspace.allowed(items),mapper.valueToTree(Map.of("results",cached.get(index))));
+                    batch=new BatchOutput(validated(items,workspace.allowed(items),mapper.valueToTree(Map.of("results",cached.get(index)))),List.of());
                     event(context,"REPORT_AI_BATCH_REUSED",identity(context,plan,configurationDigest,index,results.size(),validatedBatches));
                 } else {
                     workspace.batch(manifest,plan,index);
@@ -110,9 +112,9 @@ public class ReportAiReviewRuntime {
                         }
                     }
                     int batchIndex=index;
-                    if(checkpoints!=null)context.publish(()->{checkpoints.save(context.task().id(),plan.digest(),configurationDigest,batchIndex,batch);return null;});
+                    if(checkpoints!=null)context.publish(()->{checkpoints.save(context.task().id(),plan.digest(),configurationDigest,batchIndex,batch.results());return null;});
                 }
-                results.addAll(batch);
+                results.addAll(batch.results());enhancements.addAll(batch.enhancements());
                 validatedBatches++;
                 context.progress(10+50*results.size()/plan.totalItems(),"AI_REVIEW_PROGRESS "+mapper.writeValueAsString(Map.of(
                         "totalItems",plan.totalItems(),"validatedItems",results.size(),"totalBatches",plan.batches().size(),"validatedBatches",index+1)));
@@ -123,7 +125,7 @@ public class ReportAiReviewRuntime {
             summary.put("totalItems",plan.totalItems());summary.put("validatedItems",results.size());summary.put("totalBatches",plan.batches().size());
             summary.put("validatedBatches",plan.batches().size());summary.put("planDigest",plan.digest());summary.put("configurationDigest",configurationDigest);
             summary.put("skippedInheritedExcluded",scanner-plan.totalItems());summary.put("protocol",ReportAiBudget.PROTOCOL);summary.put("workspaceBytes",workspace.bytes());
-            return new Reviewed(List.copyOf(results),Map.copyOf(summary));
+            return new Reviewed(List.copyOf(results),Map.copyOf(summary),List.copyOf(enhancements));
         } catch(ReportAiExecutionFailure failure) {
             for(var suppressed:failure.getSuppressed())failure.secondary("CLEANUP");
             throw failure;
@@ -157,7 +159,8 @@ public class ReportAiReviewRuntime {
     private String configurationDigest(AgentModelRuntimeConfig config,ModelExecutionSelection selection) throws IOException {
         return ReportAiBatchPlan.hash(mapper,Map.of("identity",selection.attemptAudit(config),"model",config.model(),"agentType",config.runtime().getAgentType()));
     }
-    private List<AiReviewValidator.Result> runBatch(ReportAiWorkspace workspace,List<ReviewItemSnapshot> items,
+    private record BatchOutput(List<AiReviewValidator.Result> results,List<ReportEnhancementSuggestion> enhancements) { }
+    private BatchOutput runBatch(ReportAiWorkspace workspace,List<ReviewItemSnapshot> items,
             AgentModelRuntimeConfig config,Duration timeout,TaskExecutionContext context,java.util.concurrent.atomic.AtomicLong activeMillis) throws IOException,InterruptedException {
         context.throwIfCancellationRequested();
         String type=config.runtime().getAgentType();
@@ -201,7 +204,18 @@ public class ReportAiReviewRuntime {
                 try{rows.add(reader.readTree(line));}catch(com.fasterxml.jackson.core.JsonProcessingException failure){throw ReportAiFailure.invalid("REPORT_AI_OUTPUT_INVALID");}
             }
         }
-        return validated(items,workspace.allowed(items),document);
+        List<ReportEnhancementSuggestion> enhancements;
+        Path enhanceFile=output.resolve("enhance_result.json");
+        if(Files.isRegularFile(enhanceFile,LinkOption.NOFOLLOW_LINKS)) {
+            com.fasterxml.jackson.databind.JsonNode enhanceDoc;
+            try{enhanceDoc=mapper.readTree(Files.readString(enhanceFile,StandardCharsets.UTF_8));}
+            catch(com.fasterxml.jackson.core.JsonProcessingException failure){throw ReportAiFailure.invalid("REPORT_ENHANCEMENT_OUTPUT_INVALID");}
+            try{enhancements=new ReportEnhancementValidator().validate(items.stream().map(ReviewItemSnapshot::id).toList(),workspace.allowed(items),enhanceDoc);}
+            catch(IllegalArgumentException failure){throw ReportAiFailure.invalid("REPORT_ENHANCEMENT_OUTPUT_INVALID");}
+        } else {
+            enhancements=List.of();
+        }
+        return new BatchOutput(validated(items,workspace.allowed(items),document),enhancements);
     }
     static String readLine(Reader reader) throws IOException {
         var line=new StringBuilder();int value;
@@ -236,6 +250,11 @@ public class ReportAiReviewRuntime {
                 reason 使用中文，reasonEn 使用英文；提供具体依据，无充分证据时如实表达证据不足。
                 不把执行失败、读取失败或上下文耗尽包装为证据不足，不修改原风险级别或人工决定。
                 不输出 Markdown，不访问其他项目、远程主机或外部文件。
+                同时执行扫描结果合理性增强审查：在逐项复核之外，对每条 finding 结合源码给出增强结论 verdict：KEEP（结论合理）/ REMOVE（不合理条目：误报、注释或已适配代码、inactive 分支误报）/ ADJUST（需优化：severity、actionable、blocking、suggestion 字段级修正）。
+                REMOVE 与 ADJUST 的 sourceRefs 必须引用本批输入提供的 evidenceRefs（reader 引用，可复制其值）；KEEP 的 adjustment 必须为 null；ADJUST 的 adjustment 至少含一个修正字段且 suggestion 与 suggestionEn 成对。
+                confidence 取 0.0-1.0 反映把握。把增强结论写入 output/enhance_result.json，顶层格式：
+                {"enhancements":[{"findingId":"<条目id>","verdict":"...","confidence":0.0,"reason":"中文","reasonEn":"English","sourceRefs":["<evidenceRefs 中的引用>"],"adjustment":null}],"skipped":[{"findingId":"...","reason":"..."}]}
+                每条输入 finding 恰好出现在 enhancements 或 skipped 之一；不得编造不存在的 findingId；证据不足用 skipped 表达，不硬造结论。
                 """;
     }
 }

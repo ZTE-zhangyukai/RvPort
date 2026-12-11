@@ -124,7 +124,7 @@ final class ReportAiWorkspace implements AutoCloseable {
         var data=new LinkedHashMap<String,Object>();data.put("schemaVersion",ReportAiBudget.PROTOCOL);data.put("readerVersion",ReportAiBudget.READER);
         data.put("planDigest",plan.digest());data.put("batchIndex",index);data.put("sourceRevisionId",manifest.sourceRevisionId());
         data.put("sourceDigest",manifest.source().sourceDigest());data.put("expectedCount",plan.batches().get(index).size());
-        data.put("indexFiles",indexFiles);data.put("sourceRoot","source");data.put("outputFile","output/results.jsonl");
+        data.put("indexFiles",indexFiles);data.put("sourceRoot","source");data.put("outputFile","output/results.jsonl");data.put("enhancementFile","output/enhance_result.json");
         data.put("sourceIndexFiles",sourceIndexes);
         data.put("readerCommand","java -jar input/reader.jar REF [BYTE_CURSOR] [SOURCE_START_LINE] [SOURCE_END_LINE]");
         data.put("budget",budget);writeJson("input/manifest.json",data);remember("input/manifest.json");

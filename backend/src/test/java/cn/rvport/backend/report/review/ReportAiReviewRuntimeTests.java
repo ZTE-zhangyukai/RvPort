@@ -322,4 +322,60 @@ class ReportAiReviewRuntimeTests {
         assertThatThrownBy(()->runtime.run(manifest(ReportMode.AI_ENHANCED,"src/a.c",1,ReviewState.TO_FIX),selection,context)).hasMessage("REPORT_AI_TIMEOUT");
         verify(store).settle(context.task().id(),context.attemptId(),reservation,0);verify(store,never()).save(any(),any(),any(),anyInt(),any());
     }
+    @Test void parsesEnhanceResultAlongsideResults() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Path> path=new java.util.concurrent.atomic.AtomicReference<>();
+        when(adapter.run(any())).thenAnswer(invocation->{
+            AgentRuntimeExecutionRequest request=invocation.getArgument(0); path.set(request.workspace());
+            var row=json.readTree(Files.readString(request.workspace().resolve("input/findings.jsonl")));
+            Files.writeString(request.workspace().resolve("output/results.jsonl"),json.writeValueAsString(Map.of("inputId",id,
+                    "verdict","CONFIRMED_ISSUE","reason","目标缺少对应实现","reasonEn","The target implementation is missing","evidenceRefs",row.get("evidenceRefs"))));
+            // 增强：合法 KEEP 行（sourceRefs 用 reader 引用形态，Ruling Task 4）
+            Files.writeString(request.workspace().resolve("output/enhance_result.json"),json.writeValueAsString(Map.of(
+                    "enhancements",List.of(Map.of("findingId",id.toString(),"verdict","KEEP","confidence",0.9,
+                            "reason","结论成立","reasonEn","Conclusion holds","sourceRefs",List.of())),
+                    "skipped",List.of())));
+            return new CodexProcessResult(0,false,"","");
+        });
+        var result=service.run(manifest(ReportMode.AI_ENHANCED,"src/a.c",1,ReviewState.PENDING_REVIEW),selection,context);
+        assertThat(result.results()).singleElement().satisfies(r->assertThat(r.inputId()).isEqualTo(id));
+        assertThat(result.enhancements()).singleElement().satisfies(e->{
+            assertThat(e.itemId()).isEqualTo(id);
+            assertThat(e.verdict()).isEqualTo(cn.rvport.backend.report.review.EnhancementVerdict.KEEP);
+            assertThat(e.state()).isEqualTo("PROPOSED");
+        });
+    }
+    @Test void missingEnhanceFileYieldsEmptyEnhancements() throws Exception {
+        when(adapter.run(any())).thenAnswer(invocation->{
+            AgentRuntimeExecutionRequest request=invocation.getArgument(0);
+            var row=json.readTree(Files.readString(request.workspace().resolve("input/findings.jsonl")));
+            Files.writeString(request.workspace().resolve("output/results.jsonl"),json.writeValueAsString(Map.of("inputId",id,
+                    "verdict","CONFIRMED_ISSUE","reason","目标缺少对应实现","reasonEn","The target implementation is missing","evidenceRefs",row.get("evidenceRefs"))));
+            return new CodexProcessResult(0,false,"",""); // 不写 enhance_result.json
+        });
+        var result=service.run(manifest(ReportMode.AI_ENHANCED,"src/a.c",1,ReviewState.PENDING_REVIEW),selection,context);
+        assertThat(result.results()).hasSize(1);
+        assertThat(result.enhancements()).isEmpty();
+    }
+    @Test void standardModeProducesNoEnhancements() throws Exception {
+        // STANDARD 早返回（不调 CLI）：enhancements 恒空（Review Focus 3 的保障测试）
+        var standard=service.run(manifest(ReportMode.STANDARD,"src/a.c",1,ReviewState.PENDING_REVIEW),null,context);
+        assertThat(standard.enhancements()).isEmpty();
+        assertThat(standard.summary()).containsEntry("execution","STANDARD");
+    }
+    @Test void invalidEnhanceResultFailsAtomically() throws Exception {
+        when(adapter.run(any())).thenAnswer(invocation->{
+            AgentRuntimeExecutionRequest request=invocation.getArgument(0);
+            var row=json.readTree(Files.readString(request.workspace().resolve("input/findings.jsonl")));
+            Files.writeString(request.workspace().resolve("output/results.jsonl"),json.writeValueAsString(Map.of("inputId",id,
+                    "verdict","CONFIRMED_ISSUE","reason","目标缺少对应实现","reasonEn","The target implementation is missing","evidenceRefs",row.get("evidenceRefs"))));
+            // 非法：未知 findingId
+            Files.writeString(request.workspace().resolve("output/enhance_result.json"),json.writeValueAsString(Map.of(
+                    "enhancements",List.of(Map.of("findingId",UUID.randomUUID().toString(),"verdict","KEEP","confidence",0.9,
+                            "reason","r","reasonEn","e","sourceRefs",List.of())),
+                    "skipped",List.of())));
+            return new CodexProcessResult(0,false,"","");
+        });
+        assertThatThrownBy(()->service.run(manifest(ReportMode.AI_ENHANCED,"src/a.c",1,ReviewState.PENDING_REVIEW),selection,context))
+                .hasMessage("REPORT_ENHANCEMENT_OUTPUT_INVALID");
+    }
 }
