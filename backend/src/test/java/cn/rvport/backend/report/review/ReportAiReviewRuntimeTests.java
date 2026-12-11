@@ -184,6 +184,7 @@ class ReportAiReviewRuntimeTests {
         assertThatThrownBy(()->runtime.run(manifest,selection,context)).hasMessage("REPORT_AI_EXECUTION_FAILED");
         assertThat(saved).containsOnlyKeys(0); assertThat(saved.get(0)).hasSize(32);
         var result=runtime.run(manifest,selection,context);
+        assertThat(result.enhancementsIncomplete()).isTrue(); // 批 0/1 来自检查点，增强未重放（I3）
         assertThat(calls.get()).isEqualTo(3);
         assertThat(result.results()).hasSize(33).extracting(AiReviewValidator.Result::inputId)
                 .containsExactlyElementsOf(items.stream().map(ReviewItemSnapshot::id).toList());

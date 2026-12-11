@@ -48,4 +48,19 @@ class ReviewItemQueryTests {
     private ReviewItemQuery query(Integer page,Integer size,String sort,String order,String keyword) {
         return new ReviewItemQuery(page,size,null,null,null,null,null,null,null,keyword,sort,order);
     }
+
+    @Test void enhancementFilterMatchesProposedVerdictsOnly() {
+        var withEnh=new java.util.LinkedHashMap<String,Object>();
+        withEnh.put("id",UUID.randomUUID()); withEnh.put("reviewState","PENDING_REVIEW");
+        withEnh.put("enhancement",Map.of("verdict","REMOVE","state","PROPOSED"));
+        var accepted=new java.util.LinkedHashMap<String,Object>();
+        accepted.put("id",UUID.randomUUID()); accepted.put("reviewState","PENDING_REVIEW");
+        accepted.put("enhancement",Map.of("verdict","REMOVE","state","ACCEPTED"));
+        var plain=new java.util.LinkedHashMap<String,Object>();
+        plain.put("id",UUID.randomUUID()); plain.put("reviewState","PENDING_REVIEW");
+        var proposedOnly=new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,"PROPOSED");
+        var removeOnly=new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,"REMOVE");
+        assertThat(proposedOnly.apply(List.of(withEnh,accepted,plain)).items()).containsExactly(withEnh);
+        assertThat(removeOnly.apply(List.of(withEnh,accepted,plain)).items()).containsExactly(withEnh);
+    }
 }

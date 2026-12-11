@@ -209,5 +209,32 @@ class ReportEnhancementRepositoryTests {
             db.verifyComplete();
         }
     }
-}
 
+    @Test void suggestionOfReturnsEmptyWhenRowAbsent() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();var item=UUID.randomUUID();
+            db.enqueueRows(0);
+            assertThat(repo.suggestionOf(report,item)).isEmpty();
+            db.verifyComplete();
+        }
+    }
+
+    @Test void summaryMixedVerdictStateKeysAccumulate() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var fields=new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("state",String.class),
+                    org.jooq.impl.DSL.field("cnt",Integer.class)};
+            db.enqueueResult(db.result(fields,
+                new Object[]{"REMOVE","PROPOSED",1},
+                new Object[]{"REMOVE","ACCEPTED",2},
+                new Object[]{"ADJUST","OVERTURNED",3},
+                new Object[]{"KEEP","OVERTURNED",4}));
+            var summary=repo.summary(report);
+            assertThat(summary).containsEntry("removeProposed",1).containsEntry("removeAccepted",2)
+                .containsEntry("adjustOverturned",3).containsEntry("keepOverturned",4);
+            db.verifyComplete();
+        }
+    }
+}
