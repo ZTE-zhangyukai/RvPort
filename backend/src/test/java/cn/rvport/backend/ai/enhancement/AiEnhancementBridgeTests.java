@@ -86,4 +86,36 @@ class AiEnhancementBridgeTests {
             assertThat(inserts.getFirst().reason()).isNotBlank();
         }
     }
+
+    @Test
+    void notNeededWithoutCategoryAndEmptyEvidenceStillBridges() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[{"id":"x","extensions":{"org.rvport.kb-scanner.enhance-review":{
+                  "verdict":"not_needed","reason_category":null,"evidence":[],"note":""}}}],"diagnostics":[]}
+                """);
+            db.enqueueRows(1); // delete stale PROPOSED
+            db.enqueueRows(1); // suggestion insert
+            var result = bridge.bridge(UUID.randomUUID(), List.of(doc.path("findings").get(0)));
+            assertThat(result.removedCount()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void insertSuggestionCarriesFindingBodyInAdjustment() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[{"id":"enh-new-1","fact":{"kind":"macro_invocation"},"conclusion":{"suggestion":"补写 RVV 宏"}}],
+                 "diagnostics":[]} 
+                """);
+            var inserts = bridge.newFindings(doc, List.of("other-id"));
+            assertThat(inserts).hasSize(1);
+            assertThat(inserts.getFirst().adjustment()).isNotNull();
+            assertThat(inserts.getFirst().adjustment().severity()).contains("enh-new-1");
+        }
+    }
 }

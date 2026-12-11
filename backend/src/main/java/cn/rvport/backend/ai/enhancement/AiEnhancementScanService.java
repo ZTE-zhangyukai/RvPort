@@ -95,7 +95,8 @@ public class AiEnhancementScanService {
 
     /** 执行（合同 2.x/3.x）：投影 → 执行器 → 桥接落库，返回桥接建议数。 */
     public int execute(AiEnhancementScanInput input, TaskExecutionContext context) throws IOException, InterruptedException {
-        var run = repository.findRun(input.runId()).orElseThrow();
+        var run = repository.findRun(input.runId()).orElseThrow(() -> new IllegalStateException(
+                "AI_ENHANCE_SCAN_RUN_LOOKUP_EMPTY runId=" + input.runId() + " repo=" + repository.getClass().getSimpleName()));
         context.throwIfCancellationRequested();
         repository.markRunning(input.runId());
         // 投影：SCAN_RESULT_JSON artifact → /app/input/scan-result.json

@@ -89,4 +89,17 @@ class AiEnhancementScanRuntimeTests {
                 ExecutorContainerService.CancellationToken.none()))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_MISSING");
     }
+
+    @Test
+    void executeClearsPromptDirectoryConflict(@TempDir Path temp) throws Exception {
+        Path workspace = Files.createDirectory(temp.resolve("ws5"));
+        // 历史失败残留：.prompt.txt 是目录（bind mount 自动建目录坑）
+        Files.createDirectories(workspace.resolve(".prompt.txt"));
+        stubContainerWritesResult(workspace, "2.0");
+        var runtime = runtimeWith(properties());
+        var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none());
+        assertThat(Files.isRegularFile(resultFile)).isTrue();
+        assertThat(Files.isRegularFile(workspace.resolve(".prompt.txt"))).isTrue();
+    }
 }
