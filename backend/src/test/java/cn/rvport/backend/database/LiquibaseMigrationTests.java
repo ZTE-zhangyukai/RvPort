@@ -137,6 +137,14 @@ class LiquibaseMigrationTests {
         assertEnhancementDecisionTruthTable(jdbcTemplate);
         // ai_enhancement 展示层列存在且可写（ADJUST 接受路径的真实 UPDATE，防止缺列回归）
         assertEnhancementDisplayColumnUpdatable(jdbcTemplate);
+        // 0147：独立增强扫描任务运行表 + INSERT verdict 扩展
+        assertTablesExist(jdbcTemplate, List.of("ai_enhancement_scan_runs"));
+        assertCheckConstraintContains(jdbcTemplate, "report_enhancement_suggestions",
+                "report_enhancement_suggestions_verdict_check", "INSERT");
+        assertCheckConstraintContains(jdbcTemplate, "ai_enhancement_scan_runs",
+                "ai_enhancement_scan_runs_status_check", "RUNNING");
+        assertCheckConstraintContains(jdbcTemplate, "tasks", "tasks_type_chk", "AI_ENHANCE_SCAN");
+        assertUniqueIndexExists(jdbcTemplate, "ai_enhancement_scan_runs_task_id_key");
 
         Integer adminCount = jdbcTemplate.queryForObject(
                 "select count(*) from users where username = 'admin'",
