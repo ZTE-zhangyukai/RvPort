@@ -1,5 +1,6 @@
 package cn.rvport.backend.report.review;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.rvport.backend.common.error.ApiException;
 import cn.rvport.backend.report.*;
 import java.util.*;
@@ -21,6 +22,7 @@ public class ReportReviewPublication {
             cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard) {
         this(reviews,reports,files,dsl,policy,sourceGuard,null);
     }
+    @Autowired
     public ReportReviewPublication(ReviewWorkspaceRepository reviews,ReportRepository reports,ReportOrganizationRepository files,DSLContext dsl,ReportInputSelectionPolicy policy,
             cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard,ReportEnhancementRepository enhancements) {
         this.reviews=reviews; this.reports=reports; this.files=files; this.dsl=dsl; this.policy=policy;

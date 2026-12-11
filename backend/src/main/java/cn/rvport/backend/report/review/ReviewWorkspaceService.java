@@ -1,5 +1,6 @@
 package cn.rvport.backend.report.review;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.rvport.backend.artifact.StoredArtifactService;
 import cn.rvport.backend.common.error.ApiException;
 import cn.rvport.backend.project.ProjectAccessService;
@@ -30,6 +31,7 @@ public class ReviewWorkspaceService {
             ReportInputSelectionPolicy selection,ReportOrganizationRepository files,StoredArtifactService artifacts,ObjectMapper mapper) {
         this(repository,access,selection,files,artifacts,mapper,null);
     }
+    @Autowired
     public ReviewWorkspaceService(ReviewWorkspaceRepository repository,ProjectAccessService access,
             ReportInputSelectionPolicy selection,ReportOrganizationRepository files,StoredArtifactService artifacts,ObjectMapper mapper,
             ReportEnhancementRepository enhancements) {
