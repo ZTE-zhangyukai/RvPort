@@ -462,6 +462,13 @@ public class ReviewWorkspaceRepository {
                 "REPORT_QUERY_PROJECTION_UNAVAILABLE","报告查询索引尚未就绪",Map.of("messageEn","The report query index is not ready"));
     }
 
+    /** ADJUST 建议生效：把 adjustment 快照存入条目展示层列（不动 original_snapshot）。 */
+    public void mergeAdjustmentDisplay(UUID reportId,UUID itemId,ReportEnhancementSuggestion.Adjustment adjustment) {
+        dsl.execute("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
+                json(Map.of("severity",adjustment.severity(),"actionable",adjustment.actionable(),
+                        "blocking",adjustment.blocking(),"suggestion",adjustment.suggestion(),"suggestionEn",adjustment.suggestionEn())),
+                reportId,itemId);
+    }
     private void decorate(Map<String,Object> result) {
         if(result.containsKey("originalSnapshot")) {
             boolean fixed=result.get("displayEvidence")!=null;
