@@ -318,4 +318,16 @@ class ReviewWorkspaceServiceTests {
         when(enhancements.suggestionOf(report,item)).thenReturn(Optional.of(suggestion));
         assertThat(service.enhancementOf(report,item)).contains(suggestion);
     }
+    @Test void confirmInsertAddsItemFromSuggestionBody() {
+        var findingJson = "{\"id\":\"new-find-1\",\"fact\":{\"kind\":\"intrinsic_call\"}}";
+        var suggestion = new ReportEnhancementSuggestion(item, EnhancementVerdict.INSERT, new java.math.BigDecimal("0.8"),
+                "新发现迁移点", "New migration point", List.of("source:key:hash:1-1"),
+                new ReportEnhancementSuggestion.Adjustment(findingJson, null, null, null, null), "PROPOSED");
+        when(enhancements.suggestionOf(report, item)).thenReturn(Optional.of(suggestion));
+        var draft3 = new ReviewWorkspaceRepository.Draft(report, project, source, "ctx", "CURRENT", 3, 3, true, null, null);
+        when(repository.draft(report)).thenReturn(Optional.of(draft));
+        service.patch(report, new ReviewPatchRequest(2L, List.of(new ReviewPatchRequest.Item(item, ReviewAction.CONFIRM_INSERT, null, null))), "k3", actor, false);
+        verify(repository).insertEnhancementFinding(eq(report), eq(item), argThat(body -> body.contains("new-find-1")));
+        verify(enhancements).decide(report, item, true, actor);
+    }
 }

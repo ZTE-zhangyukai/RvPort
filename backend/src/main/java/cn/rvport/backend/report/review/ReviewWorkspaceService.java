@@ -67,6 +67,17 @@ public class ReviewWorkspaceService {
         for(var item:body.items()) {
             if(item==null || item.id()==null || !ids.add(item.id())) throw bad("REPORT_REVIEW_ACTION_INVALID");
             Map<String,Object> old=repository.item(report,item.id()).orElseThrow(()->missing("REPORT_REVIEW_ITEM_NOT_FOUND"));
+            if(item.action()==ReviewAction.CONFIRM_INSERT) {
+                var suggestion=enhancements.suggestionOf(report,item.id()).orElseThrow(()->missing("REPORT_ENHANCEMENT_NOT_PROPOSED"));
+                if(suggestion.verdict()!=EnhancementVerdict.INSERT) throw bad("REPORT_ENHANCEMENT_NOT_INSERT");
+                enhancements.decide(report,item.id(),true,actor);
+                repository.insertEnhancementFinding(report,item.id(),suggestion.adjustment().severity());
+                repository.event(report,item.id(),actor,item.action().name(),draft.version()+1,old,
+                        repository.item(report,item.id()).orElseThrow());
+                previous.add(old); decisions.add(null);
+                enhancementActions.put(item.id(),item.action());
+                continue;
+            }
             if(item.action()==ReviewAction.ACCEPT_ENHANCEMENT || item.action()==ReviewAction.OVERTURN_ENHANCEMENT) {
                 boolean accept=item.action()==ReviewAction.ACCEPT_ENHANCEMENT;
                 var suggestion=enhancements.suggestionOf(report,item.id()).orElseThrow(()->missing("REPORT_ENHANCEMENT_NOT_PROPOSED"));
