@@ -1,0 +1,89 @@
+package cn.rvport.backend.ai.enhancement;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import cn.rvport.backend.testfixture.JooqMockDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class AiEnhancementBridgeTests {
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    private String enhancedDoc(String verdict, String category) {
+        return """
+            {"findings":[
+              {"id":"%s","fact":{"kind":"intrinsic_call","matchedText":"vaddq"},"conclusion":{},
+               "extensions":{"org.rvport.kb-scanner.enhance-review":{
+                 "verdict":"%s","reason_category":%s,
+                 "evidence":[{"source":"occurrences[0].location","lines":"3-5","quote":"vaddq_f32","reading":"命中于守卫分支"}],
+                 "note":"审核备注"}}
+             }],"diagnostics":[]}
+            """.formatted(UUID.randomUUID(), verdict, category == null ? "null" : "\"" + category + "\"");
+    }
+
+    private UUID itemIdOf(com.fasterxml.jackson.databind.JsonNode enhanced) {
+        return UUID.nameUUIDFromBytes(enhanced.path("findings").get(0).path("id").toString().getBytes());
+    }
+
+    @Test
+    void bridgesVerdictsPerContract() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var report = UUID.randomUUID();
+            var notNeeded = mapper.readTree(enhancedDoc("not_needed", "inactive_branch"));
+            var keep = mapper.readTree(enhancedDoc("needs_migration", null));
+            var uncertain = mapper.readTree(enhancedDoc("uncertain", null));
+            var scopeOut = mapper.readTree(enhancedDoc("scope_out", null));
+
+            db.enqueueRows(1); // delete stale PROPOSED
+            db.enqueueRows(1).enqueueRows(1).enqueueRows(1); // three suggestion inserts（每条 SQL 一个响应）
+            var result = bridge.bridge(report, List.of(
+                    notNeeded.path("findings").get(0), keep.path("findings").get(0),
+                    uncertain.path("findings").get(0), scopeOut.path("findings").get(0)));
+            // not_needed → REMOVE；needs_migration → KEEP；uncertain → KEEP；scope_out 跳过
+            assertThat(result.removedCount()).isEqualTo(1);
+            assertThat(result.keepCount()).isEqualTo(2);
+            assertThat(result.skippedScopeOut()).isEqualTo(1);
+            var sqls = db.executions().stream().map(cn.rvport.backend.testfixture.JooqMockDatabase.Execution::sql).toList();
+            assertThat(sqls.get(0)).contains("delete from report_enhancement_suggestions");
+            assertThat(sqls.stream().filter(s -> s.contains("insert into report_enhancement_suggestions")).count()).isEqualTo(3);
+            assertThat(sqls.stream().filter(s -> s.contains("'AI_ENHANCE_SCAN'") || s.contains("AI_ENHANCE_SCAN")).count()).isEqualTo(3);
+        }
+    }
+
+    @Test
+    void evidenceMapsToReasonAndSourceRefs() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree(enhancedDoc("not_needed", "inactive_branch"));
+            var mapped = bridge.toSuggestion(doc.path("findings").get(0), "REMOVE");
+            assertThat(mapped.verdict().name()).isEqualTo("REMOVE");
+            assertThat(mapped.reason()).contains("守卫分支").contains("审核备注");
+            assertThat(mapped.sourceRefs()).isNotEmpty();
+        }
+    }
+
+    @Test
+    void newFindingBridgesAsInsertWithFullBody() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[
+                  {"id":"new-find-1","fact":{"kind":"intrinsic_call"},"conclusion":{"suggestion":"s","suggestion_en":"s"},
+                   "extensions":{"org.rvport.kb-scanner.enhance-new":{}}}
+                ],"diagnostics":[]}
+                """);
+            var inserts = bridge.newFindings(doc, List.of());
+            assertThat(inserts).hasSize(1);
+            assertThat(inserts.getFirst().verdict().name()).isEqualTo("INSERT");
+            assertThat(inserts.getFirst().reason()).isNotBlank();
+        }
+    }
+}
