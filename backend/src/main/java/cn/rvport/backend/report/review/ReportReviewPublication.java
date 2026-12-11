@@ -16,10 +16,15 @@ public class ReportReviewPublication {
     private final DSLContext dsl;
     private final ReportInputSelectionPolicy policy;
     private final cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard;
+    private final ReportEnhancementRepository enhancements;
     public ReportReviewPublication(ReviewWorkspaceRepository reviews,ReportRepository reports,ReportOrganizationRepository files,DSLContext dsl,ReportInputSelectionPolicy policy,
             cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard) {
+        this(reviews,reports,files,dsl,policy,sourceGuard,null);
+    }
+    public ReportReviewPublication(ReviewWorkspaceRepository reviews,ReportRepository reports,ReportOrganizationRepository files,DSLContext dsl,ReportInputSelectionPolicy policy,
+            cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard,ReportEnhancementRepository enhancements) {
         this.reviews=reviews; this.reports=reports; this.files=files; this.dsl=dsl; this.policy=policy;
-        this.sourceGuard=sourceGuard;
+        this.sourceGuard=sourceGuard; this.enhancements=enhancements;
     }
     @Transactional
     public ReportView publish(UUID report,ReportReviewManifest manifest,ReportAiReviewRuntime.Reviewed reviewed,
@@ -59,6 +64,8 @@ public class ReportReviewPublication {
         }
         for(var result:reviewed.results()) dsl.execute("insert into report_ai_review_results(report_id,attempt_id,input_id,verdict,result) values(?,?,?,?,?::jsonb)",
                 report,attempt,result.inputId(),result.verdict().name(),reviews.json(result));
+        // AI 增强建议落库：仅 PROPOSED，人工处置走 ReviewWorkspaceService.patch 新动作
+        if(enhancements!=null) enhancements.replaceProposals(report,reviewed.enhancements());
         reviews.finish(report,current?"CURRENT":"HISTORICAL_CONTEXT_CHANGED",reviewed.summary());
         var saved=new LinkedHashMap<>(summary); saved.put("aiSummary",reviewed.summary()); saved.put("organizationAvailable",true);
         if(manifest.sourceMetadata()!=null) saved.put("sourceMetadata",manifest.sourceMetadata());

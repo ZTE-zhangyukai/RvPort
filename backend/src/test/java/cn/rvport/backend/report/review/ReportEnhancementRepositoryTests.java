@@ -1,0 +1,97 @@
+package cn.rvport.backend.report.review;
+
+import static org.assertj.core.api.Assertions.*;
+
+import cn.rvport.backend.testfixture.JooqMockDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+
+class ReportEnhancementRepositoryTests {
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    private ReportEnhancementSuggestion suggestion(UUID itemId, EnhancementVerdict verdict) {
+        return new ReportEnhancementSuggestion(itemId, verdict, new java.math.BigDecimal("0.85"),
+                "理由", "Reason", List.of("source:key:hash:1-1"),
+                verdict == EnhancementVerdict.ADJUST
+                        ? new ReportEnhancementSuggestion.Adjustment("low", null, null, "s", "s") : null,
+                "PROPOSED");
+    }
+
+    @Test void replaceProposalsDeletesStaleAndInsertsFresh() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            db.enqueueRows(1); // delete
+            db.enqueueRows(1); // insert
+            repo.replaceProposals(report,List.of(suggestion(UUID.randomUUID(),EnhancementVerdict.KEEP)));
+            assertThat(db.executions().get(0).sql()).contains("delete from report_enhancement_suggestions","state='PROPOSED'");
+            assertThat(db.lastExecution().sql()).contains("insert into report_enhancement_suggestions","on conflict");
+            db.verifyComplete();
+        }
+    }
+
+    @Test void replaceProposalsKeepsAcceptedHistory() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            db.enqueueRows(1);db.enqueueRows(1);
+            repo.replaceProposals(report,List.of(suggestion(UUID.randomUUID(),EnhancementVerdict.REMOVE)));
+            assertThat(db.executions().get(0).sql()).contains("state='PROPOSED'"); // 只删 PROPOSED
+            db.verifyComplete();
+        }
+    }
+
+    @Test void decideAcceptsProposedOnce() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();var item=UUID.randomUUID();var actor=UUID.randomUUID();
+            db.enqueueRows(1);
+            repo.decide(report,item,true,actor);
+            assertThat(db.lastExecution().sql()).contains("state=?","state='PROPOSED'");
+            assertThat(db.lastExecution().bindings()).containsExactly("ACCEPTED",actor,report,item);
+            db.enqueueRows(0);
+            assertThatThrownBy(()->repo.decide(report,item,true,actor))
+                    .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
+                    .satisfies(ex->assertThat(((cn.rvport.backend.common.error.ApiException)ex).code()).isEqualTo("REPORT_ENHANCEMENT_NOT_PROPOSED"));
+            db.verifyComplete();
+        }
+    }
+
+    @Test void listByReportReturnsLatestState() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();var item=UUID.randomUUID();
+            var record=db.result(new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("item_id",UUID.class),
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("confidence",java.math.BigDecimal.class),
+                    org.jooq.impl.DSL.field("reason",String.class),
+                    org.jooq.impl.DSL.field("reason_en",String.class),
+                    org.jooq.impl.DSL.field("source_refs",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("adjustment",org.jooq.JSONB.class),
+                    org.jooq.impl.DSL.field("state",String.class)},
+                new Object[]{item,"REMOVE",new java.math.BigDecimal("0.8"),"误报","false positive",
+                    org.jooq.JSONB.valueOf("[\"source:key:hash:1-1\"]"),null,"PROPOSED"});
+            db.enqueueResult(record);
+            var byItem=repo.listByReport(report);
+            assertThat(byItem).containsKey(item);
+            assertThat(byItem.get(item).verdict()).isEqualTo(EnhancementVerdict.REMOVE);
+            assertThat(db.lastExecution().sql()).contains("report_enhancement_suggestions","report_id=?");
+            db.verifyComplete();
+        }
+    }
+
+    @Test void summaryCountsVerdictsAndStates() throws Exception {
+        try(var db=new JooqMockDatabase()) {
+            var repo=new ReportEnhancementRepository(db.dsl(),mapper);var report=UUID.randomUUID();
+            var record=db.result(new org.jooq.Field<?>[]{
+                    org.jooq.impl.DSL.field("verdict",String.class),
+                    org.jooq.impl.DSL.field("state",String.class),
+                    org.jooq.impl.DSL.field("cnt",Integer.class)},
+                new Object[]{"REMOVE","PROPOSED",2},
+                new Object[]{"ADJUST","ACCEPTED",1},
+                new Object[]{"KEEP","PROPOSED",3});
+            db.enqueueResult(record);
+            var summary=repo.summary(report);
+            assertThat(summary).containsEntry("removeProposed",2).containsEntry("adjustAccepted",1).containsEntry("keepProposed",3);
+            db.verifyComplete();
+        }
+    }
+}
