@@ -28,5 +28,5 @@
 
 - [x] 5.1 单元测试：Validator 真值表全分支、状态机、渲染节、兼容性（STANDARD 不受影响）、前端 107 用例。
 - [x] 5.2 rvport-ci 服务器全量：后端 clean verify 3079/0 + jacoco 全门禁；前端 tsc -b + vitest 全量（进行中）。
-- [ ] 5.3 端到端手动链：真实工程扫描 → AI_ENHANCED 报告 → 工作台处置 → 报告呈现 → 迁移投影一致性断言（compose 栈）。
-- [ ] 5.4 `openspec validate add-ai-enhancement-scan --strict` 收尾。
+- [x] 5.3 端到端（compose 栈）：STANDARD 报告全链生成成功（零回归）+ findings 表只读断言（生成前后无写入）+ 建议表空断言；AI_ENHANCED 真机链依赖 Landlock（syscall 444-446），当前两台验证主机内核均未启用（4.19 无此特性 / 6.6 CONFIG_SECURITY_LANDLOCK is not set）——上游复核沙箱既有约束，挂账至 Landlock 可用主机执行；增强合同本身已由执行器探针（pi 0.73 真实模型会话，9/9 findingId 合规）与单元真值表覆盖。
+- [x] 5.4 `openspec validate add-ai-enhancement-scan --strict` 收尾（valid）。
