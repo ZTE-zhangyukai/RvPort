@@ -22,6 +22,25 @@ export interface CurrentFixList {
   reasonCode: string
 }
 
+export interface EnhancementSuggestionAdjustment {
+  severity?: string | null
+  actionable?: boolean | null
+  blocking?: boolean | null
+  suggestion?: string | null
+  suggestionEn?: string | null
+}
+
+export interface EnhancementSuggestion {
+  itemId: string
+  verdict: 'KEEP' | 'REMOVE' | 'ADJUST'
+  confidence: number
+  reason: string
+  reasonEn: string
+  sourceRefs: string[]
+  adjustment: EnhancementSuggestionAdjustment | null
+  state: 'PROPOSED' | 'ACCEPTED' | 'OVERTURNED'
+}
+
 export interface AssessmentRunSummary {
   reportId: string
   sourceRevisionId: string
@@ -156,6 +175,7 @@ export interface ReviewItem {
   originalSnapshot: Record<string, unknown>
   originalEvidence?: Record<string, unknown>
   aiReview: Record<string, unknown> | null
+  enhancement?: EnhancementSuggestion | null
   manualDetails: Record<string, unknown> | null
   inheritance: Record<string, unknown>
   locations?: Array<Record<string, unknown>>
@@ -179,6 +199,7 @@ export interface ReviewListParams {
   riskLevel?: string
   fileKey?: string
   keyword?: string
+  enhancement?: 'PROPOSED' | 'REMOVE' | 'ADJUST'
   sortBy?: 'createdAt' | 'path' | 'line' | 'riskLevel' | 'reviewState' | 'title'
   sortOrder?: 'asc' | 'desc'
 }
@@ -190,6 +211,7 @@ export type ReviewItemDetail = ReviewItem &
 export type ReviewPatchItem =
   | { id: string; action: 'INCLUDE' | 'RESTORE' }
   | { id: string; action: 'EXCLUDE'; reason: string; reasonEn?: string }
+  | { id: string; action: 'ACCEPT_ENHANCEMENT' | 'OVERTURN_ENHANCEMENT' }
 export interface ReviewPatchRequest {
   expectedVersion: number
   items: ReviewPatchItem[]

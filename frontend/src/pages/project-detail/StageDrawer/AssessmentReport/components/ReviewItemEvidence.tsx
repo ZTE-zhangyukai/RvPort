@@ -13,6 +13,7 @@ import {
   reviewStateColors,
   reviewStateLabels
 } from '../reviewPresentation'
+import { EnhancementCard } from './EnhancementCard'
 import ReviewItemHistory from './ReviewItemHistory'
 
 import browserStyles from './AssessmentReviewBrowser.module.scss'
@@ -83,7 +84,9 @@ export default function ReviewItemEvidence({
   emptyDescription = '选择问题查看依据。',
   retry,
   onLocation,
-  actions
+  actions,
+  onAcceptEnhancement,
+  onOverturnEnhancement
 }: {
   item?: ReviewItemDetail
   loading: boolean
@@ -92,6 +95,8 @@ export default function ReviewItemEvidence({
   retry: () => void
   onLocation: (location: ReviewLocation) => void
   actions?: ReactNode
+  onAcceptEnhancement?: (itemId: string) => void
+  onOverturnEnhancement?: (itemId: string) => void
 }) {
   const title = item && reviewItemTitle(item)
   const risk = item?.riskLevel ? risks[item.riskLevel.toUpperCase()] : undefined
@@ -162,6 +167,13 @@ export default function ReviewItemEvidence({
               <h4>AI 复核依据</h4>
               <EvidenceText value={item.aiReview} />
             </section>
+          ) : null}
+          {item.enhancement && item.enhancement.state !== 'OVERTURNED' && item.enhancement.verdict !== 'KEEP' ? (
+            <EnhancementCard
+              enhancement={item.enhancement}
+              onAccept={() => onAcceptEnhancement?.(item.enhancement!.itemId)}
+              onOverturn={() => onOverturnEnhancement?.(item.enhancement!.itemId)}
+            />
           ) : null}
           {item.manualDetails ? (
             <section className={browserStyles.evidenceSection}>
