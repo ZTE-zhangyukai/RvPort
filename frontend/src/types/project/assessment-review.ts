@@ -35,6 +35,14 @@ export interface AssessmentRunSummary {
   createdAt: string
   draftVersion: number | null
   reviewRevision: number | null
+  /** AI 增强节（AI_ENHANCED 报告发布时携带；STANDARD 为空） */
+  enhancementSummary?: EnhancementSummary | null
+}
+
+export interface EnhancementSummary {
+  section: string
+  counts: { KEEP: number; REMOVE: number; ADJUST: number }
+  removed: Array<{ itemId: string; title: string; reason: string; reasonEn: string }>
 }
 
 export interface AssessmentGenerationBaseline {
