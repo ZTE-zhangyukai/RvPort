@@ -11,6 +11,13 @@ import StageSurface from '../components/StageSurface'
 import StageViewLoading from '../components/StageViewLoading'
 import { isStageActive, presentPrerequisites } from '../stagePresentation'
 import type { StageDrawerProps } from '../types'
+import { useMutation } from '@tanstack/react-query'
+import { generateUuid } from '@/utils/uuid'
+
+import {
+  createEnhancementScan,
+  getEnhancementScan
+} from '@/api/project/enhancement-scan'
 import { KnowledgeBaseFooter, KnowledgeBaseTitle } from './components/drawer-chrome'
 import { ScanResults } from './components/ScanResults'
 import { initialScanConfig } from './types'
@@ -88,6 +95,38 @@ export default function Kb({
     isReadinessLoading,
     view
   } = useKnowledgeBaseDrawer(projectId, visible, onDirtyChange)
+  // AI 增强扫描（执行器版）：发起 + 运行状态跟随（基于当前扫描）
+  const currentScanId = scan?.id
+  const [enhancementRun, setEnhancementRun] = useState<{
+    status: string
+    runId: string
+  } | null>(null)
+  const [enhancing, setEnhancing] = useState(false)
+  const enhanceMutation = useMutation({
+    mutationFn: (scanRunId: string) =>
+      createEnhancementScan(projectId ?? '', scanRunId, generateUuid()),
+    onSuccess: (data) => {
+      const runId = data.runId
+      setEnhancementRun({ status: 'PENDING', runId })
+      // 轮询运行状态直到终态（10s 间隔）
+      const poll = window.setInterval(async () => {
+        try {
+          const run = await getEnhancementScan(projectId ?? '', runId)
+          const status = String(run.status ?? '')
+          setEnhancementRun({ status, runId })
+          if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMEOUT'].includes(status)) {
+            window.clearInterval(poll)
+            setEnhancing(false)
+          }
+        } catch {
+          window.clearInterval(poll)
+          setEnhancing(false)
+        }
+      }, 10000)
+    },
+    onError: () => setEnhancing(false)
+  })
+
   const markConfigReady = useCallback(() => {
     form.resetFields()
     form.setFieldsValue(initialScanConfig)
@@ -264,6 +303,13 @@ export default function Kb({
             loading={isScanArtifactsLoading}
             scan={scan}
             onRetry={() => void refetchScanInfo()}
+            onEnhance={() => {
+              if (!currentScanId) return
+              setEnhancing(true)
+              enhanceMutation.mutate(currentScanId)
+            }}
+            enhancing={enhancing}
+            enhancementRun={enhancementRun}
           />
         ) : null}
         {view.type === 'history' ? (
