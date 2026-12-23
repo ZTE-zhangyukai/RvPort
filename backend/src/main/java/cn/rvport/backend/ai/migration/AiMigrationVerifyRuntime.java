@@ -164,10 +164,23 @@ public class AiMigrationVerifyRuntime {
                         input.verifiedHead(), verifyEndHead);
                 successSummary.put("sourcePublication", sourcePublication);
                 successSummary.put("reportPublication", reportPublication);
-                context.publish(() -> {
-                    verifyRepository.finish(run.id(), "SUCCEEDED", successSummary);
-                    return null;
-                });
+                try {
+                    context.publish(() -> {
+                        verifyRepository.finish(run.id(), "SUCCEEDED", successSummary);
+                        return null;
+                    });
+                } catch (RuntimeException publishFailure) {
+                    // 取消竞争（与 optimize 链同缺陷）：完成收口前任务已被取消 → publish 被拒。
+                    // run 落 CANCELLED 终态防止前端永挂"运行中"；产物已入库，可从产物入口取回。
+                    try {
+                        verifyRepository.finish(run.id(), "CANCELLED",
+                                Map.of("verifiedHead", input.verifiedHead() == null ? "" : input.verifiedHead(),
+                                        "failureReason", "任务已取消 / task cancelled during completion"));
+                    } catch (RuntimeException writebackFailure) {
+                        context.log(TaskLogType.STDERR, "AI_MIGRATION_VERIFY_FINISH_FAILED publishFailure="
+                                + publishFailure.getMessage() + " fallbackFailure=" + writebackFailure.getMessage());
+                    }
+                }
             } else {
                 // FAIL 时技能同样写了 verify_result.json：失败路径仍入库结论文件供前端展示与排障
                 storeResultArtifactQuietly(run, workspace, context);
@@ -341,14 +354,7 @@ public class AiMigrationVerifyRuntime {
         summary.put("verifiedHead", verifiedHead);
         summary.put("finalLine", verdict.finalLine());
         summary.put("failureReason", verdict.failureReason());
-        try {
-            context.publish(() -> {
-                verifyRepository.finish(verifyRunId, "FAILED", summary);
-                return null;
-            });
-        } catch (RuntimeException writebackFailure) {
-            context.log(TaskLogType.STDERR, "AI_MIGRATION_VERIFY_FINISH_FAILED " + writebackFailure.getMessage());
-        }
+        finishFailedWithFallback(verifyRunId, context, summary);
     }
 
     /** 失败终态回写（无 Verdict 上下文的执行链失败）：failureReason 承载异常信息。 */
@@ -357,13 +363,28 @@ public class AiMigrationVerifyRuntime {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("verifiedHead", verifiedHead);
         summary.put("failureReason", failureReason);
+        finishFailedWithFallback(verifyRunId, context, summary);
+    }
+
+    /**
+     * 终态回写共路：publish 被拒（任务已被取消/收走归属 → TaskAttemptLostException）时降级直写。
+     * run 记录无并发写者，直写安全；不降级则 verify run 永挂 RUNNING、前端界面卡在运行中
+     * （optimize 链 414a2e31 实战悬挂的同类缺陷）。
+     */
+    private void finishFailedWithFallback(UUID verifyRunId, TaskExecutionContext context,
+            Map<String, Object> summary) {
         try {
             context.publish(() -> {
                 verifyRepository.finish(verifyRunId, "FAILED", summary);
                 return null;
             });
-        } catch (RuntimeException writebackFailure) {
-            context.log(TaskLogType.STDERR, "AI_MIGRATION_VERIFY_FINISH_FAILED " + writebackFailure.getMessage());
+        } catch (RuntimeException publishFailure) {
+            try {
+                verifyRepository.finish(verifyRunId, "FAILED", summary);
+            } catch (RuntimeException writebackFailure) {
+                context.log(TaskLogType.STDERR, "AI_MIGRATION_VERIFY_FINISH_FAILED publishFailure="
+                        + publishFailure.getMessage() + " fallbackFailure=" + writebackFailure.getMessage());
+            }
         }
     }
 

@@ -777,8 +777,10 @@ class AiMigrationVerifyRuntimeTests {
 
     @Test
     void verifyFinishFailedSurvivesWritebackFailureAndKeepsOriginalException() throws Exception {
-        // String 版 finishFailed：markRunning 的 publish 正常放行后，回写 RuntimeException 被吞
-        //（仅诊断日志），IOException 原始链照常包装为 HANDLER_FAILED 上抛
+        // String 版 finishFailed：markRunning 的 publish 正常放行后，回写 publish 失败（如任务已被
+        // 取消、attempt 归属被收走）时降级直写落 FAILED 终态——防止 run 永挂 RUNNING、前端卡在
+        // "运行中"（optimize 链 414a2e31 实战悬挂的同类缺陷）；IOException 原始链照常包装为
+        // HANDLER_FAILED 上抛
         stubHappyUpstream();
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
@@ -797,10 +799,14 @@ class AiMigrationVerifyRuntimeTests {
         assertThatThrownBy(() -> runtime.verify(input(), context))
                 .isInstanceOfSatisfying(TaskExecutionException.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(TaskErrorCode.HANDLER_FAILED));
-        org.mockito.Mockito.verify(context).log(eq(TaskLogType.STDERR),
+        // publish 拒绝 → 降级直写仍落 FAILED 终态（防悬挂合同）
+        verify(verifyRepository).finish(eq(verifyRunId), eq("FAILED"),
+                org.mockito.ArgumentMatchers.argThat(summary ->
+                        "db gone".equals(summary.get("failureReason"))));
+        // 直写也失败（double failure）时按 WARN/STDERR 记录、不掩盖原始异常——此处直写成功，
+        // 无 FINISH_FAILED 日志
+        org.mockito.Mockito.verify(context, never()).log(eq(TaskLogType.STDERR),
                 org.mockito.ArgumentMatchers.contains("AI_MIGRATION_VERIFY_FINISH_FAILED"));
-        // 终态回写确实尝试过且被吞：run 没有落 FAILED（publish 抛出）
-        verify(verifyRepository, never()).finish(eq(verifyRunId), eq("FAILED"), any());
     }
 
     @Test

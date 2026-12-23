@@ -41,6 +41,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
  * （否则 PENDING 永挂，被 hasActiveByMigrationRun 判活跃 → 该迁移无法再次发起）。
  */
 @ExtendWith(MockitoExtension.class)
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class AiMigrationOptimizeRuntimeTests {
 
     @Mock AiMigrationOptimizeRepository optimizeRepository;
@@ -290,6 +291,38 @@ class AiMigrationOptimizeRuntimeTests {
         verify(optimizeRepository).finish(eq(optimizeRunId), eq("SUCCEEDED"), any());
         verify(repoService, org.mockito.Mockito.never())
                 .commitOptimizeApply(any(Path.class), any(Path.class));
+    }
+
+    @Test
+    void cancelRaceOnSuccessPathWritesCancelledTerminal() throws Exception {
+        // 取消竞争：完成收口时任务已被取消（publish 抛 TaskAttemptLostException）→
+        // run 落 CANCELLED 终态而非 SUCCEEDED——防止 run 永挂 RUNNING、前端卡在"运行中"
+        // （414a2e31 实战：finishFailed 的 publish 被吞，optimize run 悬挂 RUNNING）。
+        stubContainerSuccessWithResult("""
+                {"schemaVersion":"1","status":"DONE","exitLine":"DONE"}
+                """);
+        when(optimizeRepository.findByTaskId(taskId)).thenReturn(java.util.Optional.of(pendingRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(java.util.Optional.of(
+                new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "SUCCEEDED",
+                        Map.of(), OffsetDateTime.now(), null, null)));
+        when(models.resolveAgentForStage(eq(ModelProfileStage.AI_MIGRATION), eq(actor))).thenReturn(config());
+        // markRunning 放行（第一次 publish）；成功收口（第二次）抛——模拟任务已被取消
+        java.util.concurrent.atomic.AtomicInteger publishes = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(invocation -> {
+            if (publishes.incrementAndGet() > 1) {
+                throw new cn.rvport.backend.worker.TaskAttemptLostException();
+            }
+            return ((Supplier<?>) invocation.getArgument(0)).get();
+        }).when(context).publish(any(Supplier.class));
+
+        runtime.optimize(input(), context);
+
+        verify(optimizeRepository).finish(eq(optimizeRunId), eq("CANCELLED"),
+                org.mockito.ArgumentMatchers.argThat(summary ->
+                        String.valueOf(summary.get("failureReason")).contains("cancelled")));
+        verify(optimizeRepository, org.mockito.Mockito.never())
+                .finish(eq(optimizeRunId), eq("SUCCEEDED"), any());
     }
 
     /** 容器成功剧本：写 DONE 样例 optimize_result.json（与真实技能出口同 schema），返回完成。 */

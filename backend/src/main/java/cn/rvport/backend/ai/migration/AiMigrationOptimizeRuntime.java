@@ -200,10 +200,23 @@ public class AiMigrationOptimizeRuntime {
                 summary.put("sourcePublication", sourcePublication);
             }
             storeResultArtifact(run, resultFile, context, summary);
-            context.publish(() -> {
-                optimizeRepository.finish(run.id(), "SUCCEEDED", summary);
-                return null;
-            });
+            try {
+                context.publish(() -> {
+                    optimizeRepository.finish(run.id(), "SUCCEEDED", summary);
+                    return null;
+                });
+            } catch (RuntimeException publishFailure) {
+                // 取消竞争：完成收口前任务已被取消（publish 抛 TaskAttemptLostException）。
+                // run 落 CANCELLED 终态防止前端永挂"运行中"；产物已归档，用户可从产物入口取回。
+                try {
+                    optimizeRepository.finish(run.id(), "CANCELLED",
+                            Map.of("verifiedHead", input.verifiedHead() == null ? "" : input.verifiedHead(),
+                                    "failureReason", "任务已取消 / task cancelled during completion"));
+                } catch (RuntimeException persistenceFailure) {
+                    log.warn("OPTIMIZE_FINISH_FAILURE optimizeRunId={} publishFailure={} fallbackFailure={}",
+                            run.id(), publishFailure.toString(), persistenceFailure.toString());
+                }
+            }
         } catch (TaskExecutionException failure) {
             throw failure;
         } catch (IOException failure) {
@@ -389,17 +402,24 @@ public class AiMigrationOptimizeRuntime {
     /** 失败路径终态回写：best-effort——回写失败不改变 FAILED 判定与异常传播。 */
     private void finishFailed(UUID optimizeRunId, TaskExecutionContext context, String reason,
             String verifiedHead) {
+        Map<String, Object> summary = Map.of("verifiedHead", verifiedHead == null ? "" : verifiedHead,
+                "failureReason", reason == null ? "" : reason);
         try {
             context.publish(() -> {
-                optimizeRepository.finish(optimizeRunId, "FAILED",
-                        Map.of("verifiedHead", verifiedHead == null ? "" : verifiedHead,
-                                "failureReason", reason == null ? "" : reason));
+                optimizeRepository.finish(optimizeRunId, "FAILED", summary);
                 return null;
             });
-        } catch (RuntimeException persistenceFailure) {
-            org.slf4j.LoggerFactory.getLogger(AiMigrationOptimizeRuntime.class)
-                    .warn("OPTIMIZE_FINISH_FAILURE optimizeRunId={} reason={}", optimizeRunId,
-                            persistenceFailure.toString());
+        } catch (RuntimeException publishFailure) {
+            // 任务已被取消/收走归属时（cancelRunning 先行置 CANCELLED → publish 抛
+            // TaskAttemptLostException），publish 通道按设计拒绝；但 stage run 记录仍需
+            // 落终态，否则前端 findActiveOptimization 永远看到 RUNNING、界面卡在运行中
+            // （414a2e31 实战悬挂案例）。run 记录无并发写者，降级为直写安全。
+            try {
+                optimizeRepository.finish(optimizeRunId, "FAILED", summary);
+            } catch (RuntimeException persistenceFailure) {
+                log.warn("OPTIMIZE_FINISH_FAILURE optimizeRunId={} publishFailure={} fallbackFailure={}",
+                        optimizeRunId, publishFailure.toString(), persistenceFailure.toString());
+            }
         }
     }
 
