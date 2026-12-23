@@ -107,4 +107,25 @@ class ExecutorEnhancementTranslatorTests {
         // f-2 原始 verdict uncertain → INSUFFICIENT
         assertThat(reviewed.results().get(1).verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE);
     }
+
+    @Test
+    void snapshotWithoutEvidenceFindingIsSkippedNotNpe() throws Exception {
+        // 414a2e31 实战 NPE 回归：非 KB_FINDING 条目的 snapshot.evidence 缺 finding 键
+        // （或 evidence 非 Map）→ 跳过对齐，不得 NPE；该条目走 INSUFFICIENT 兜底。
+        var noEvidence = new ReviewItemSnapshot(id1, "SCANNER", "OTHER", UUID.randomUUID(), UUID.randomUUID(),
+                "i", "e", Map.of("evidence", "plain-string"), "标题", "Title", "k", "src/a.c", 2, 1, 6,
+                null, "h", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var nullEvidence = new ReviewItemSnapshot(id2, "MANUAL", null, UUID.randomUUID(), UUID.randomUUID(),
+                "i2", "e2", Map.of(), "标题2", "Title2", "k2", "src/b.c", 3, 1, 6,
+                null, "h2", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var enhanced = mapper.readTree("""
+            {"schemaVersion":"2.0","findings":[],"diagnostics":[]}
+            """);
+        var reviewed = ExecutorEnhancementTranslator.translate(List.of(noEvidence, nullEvidence), enhanced, mapper);
+        assertThat(reviewed.results()).extracting(r -> r.verdict().name())
+                .containsExactly("INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE");
+        assertThat(reviewed.enhancements()).isEmpty();
+    }
 }

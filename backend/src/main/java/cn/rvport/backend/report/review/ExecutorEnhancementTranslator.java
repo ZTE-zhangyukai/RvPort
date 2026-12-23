@@ -27,10 +27,13 @@ public final class ExecutorEnhancementTranslator {
             JsonNode enhanced, ObjectMapper mapper) {
         Map<String, ReviewItemSnapshot> byFindingId = new HashMap<>();
         for (var item : items) {
-            var findingId = String.valueOf(
-                    ((Map) value(item.originalSnapshot().get("evidence"), "finding"))
-                            .getOrDefault("id", ""));
-            byFindingId.put(findingId, item);
+            // evidence.finding.id 仅 KB_FINDING 条目具备；其他来源条目 snapshot 形状不同，
+            // 无 finding id 即不参与回译对齐（null 防御——414a2e31 实战 NPE 教训）。
+            var evidence = value(item.originalSnapshot().get("evidence"), "finding");
+            if (!(evidence instanceof Map<?, ?> findingMap)) continue;
+            var rawId = findingMap.get("id");
+            var findingId = rawId == null ? "" : String.valueOf(rawId);
+            if (!findingId.isBlank()) byFindingId.put(findingId, item);
         }
         var resultMap = new LinkedHashMap<UUID, AiReviewValidator.Result>();
         var enhancements = new ArrayList<ReportEnhancementSuggestion>();
