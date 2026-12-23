@@ -109,11 +109,36 @@ public class ReportAiReviewRuntime {
             // 翻译回 Reviewed
             var enhanced=mapper.readTree(java.nio.file.Files.readString(resultFile,java.nio.charset.StandardCharsets.UTF_8));
             return ExecutorEnhancementTranslator.translate(manifest.items(),enhanced,mapper);
+        } catch(IOException|RuntimeException failure) {
+            // 执行日志归档（修订 5）：失败排障的生命线——workspace 随 finally 删除，
+            // executor.log 必须先归档到 MinIO 才能清理。归档失败不影响原有异常传播。
+            archiveExecutorLogQuietly(manifest.projectId(),context,failure,workspace);
+            throw failure;
         } finally {
             // workspace 清理（best-effort；执行器容器已由框架回收）
             try(var walk=java.nio.file.Files.walk(workspace)) {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());
             } catch(IOException ignored) { }
+        }
+    }
+
+    /** 执行日志归档（best-effort）：失败排障的生命线。归档失败仅记日志，不影响异常传播。 */
+    private void archiveExecutorLogQuietly(UUID projectId,TaskExecutionContext context,
+            Exception failure,java.nio.file.Path workspace) {
+        try {
+            var logFile=workspace.resolve("executor.log");
+            if(!java.nio.file.Files.isRegularFile(logFile,java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+            byte[] content=java.nio.file.Files.readAllBytes(logFile);
+            var summary=Map.<String,Object>of(
+                    "kind","executor-log",
+                    "failureCode",failure==null?"":String.valueOf(failure.getMessage()),
+                    "archivedAt",java.time.OffsetDateTime.now().toString());
+            artifacts.store(new cn.rvport.backend.artifact.StoredArtifactCreateCommand(
+                    projectId,context.task().id(),cn.rvport.backend.artifact.StoredArtifactOwnerType.MIGRATION_REPORT,
+                    UUID.randomUUID(),"EXECUTOR_LOG","text/plain",content,summary,".log"),context);
+            context.log(TaskLogType.STDOUT,"执行日志已归档（排障用）/ Executor log archived for troubleshooting");
+        } catch(Exception archiveFailure) {
+            context.log(TaskLogType.STDERR,"EXECUTOR_LOG_ARCHIVE_FAILURE "+archiveFailure.getMessage());
         }
     }
 
