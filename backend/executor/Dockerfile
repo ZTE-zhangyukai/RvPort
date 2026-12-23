@@ -60,6 +60,16 @@ RUN npm config set registry "${NPM_REGISTRY}" \
 # wxai provider 扩展（env 引用 key，不落盘）
 COPY backend/executor/model-provider.mjs /root/.pi/agent/extensions/model-provider.mjs
 
+# 子代理模型注册表修复：父进程经 CLI --extension 加载的 provider 不传递给子会话
+# （pi-subagents 设计：子会话只加载 runtime + agent 声明 + required 扩展），
+# 子会话解析 "provider/model" 时注册表为空 → "Model not found / No models available"，
+# 派发全灭后只能降级串行。settings.json 的 subagents.defaultExtensions 会把本扩展
+# 注入所有未显式声明 extensions 的子代理（agents.js resolveSubagentDefaultExtensions），
+# 子进程内 registerProvider 重放（BASE_URL/API_KEY/MODEL 环境变量天然继承）→ 注册表非空。
+# 生成而非 COPY：packages 路径由 pi install 写入，需在其后原地合并 subagents 键。
+RUN python3 -c "import json; p='/root/.pi/agent/settings.json'; s=json.load(open(p)); s['subagents']={'defaultExtensions':['/root/.pi/agent/extensions/model-provider.mjs']}; json.dump(s, open(p,'w'), ensure_ascii=False, indent=2)" \
+    && cat /root/.pi/agent/settings.json
+
 # 迁移技能构建期经 git 获取（不再随源码入库）：浅克隆默认分支最新提交 → 去 .git 与运行产物。
 # SKILLS_* 模板化（内网可换镜像仓库）：SKILLS_REVISION 缺省取远端默认分支最新；
 # CI 会显式传入解析出的 40 位 SHA，使缓存按 SHA 失效、镜像内容可追溯。
@@ -109,6 +119,7 @@ RUN ln -sf /usr/lib/binfmt.d /usr/bin/.binfmt-alias 2>/dev/null || true \
     && for q in qemu-riscv64; do ln -sf /usr/bin/${q}-static /usr/bin/${q}; done \
     && pi --version | grep -qE "^1\.[0-9]+\.[0-9]+$" \
     && pi list 2>/dev/null | grep -q "pi-subagents" \
+    && python3 -c "import json;s=json.load(open('/root/.pi/agent/settings.json'));assert s['subagents']['defaultExtensions']==['/root/.pi/agent/extensions/model-provider.mjs'];assert s['packages']" \
     && qemu-riscv64 --version | head -1 \
     && riscv64-linux-gnu-gcc --version | head -1 \
     && make --version | head -1 \
