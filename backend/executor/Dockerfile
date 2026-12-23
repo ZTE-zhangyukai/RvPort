@@ -34,13 +34,26 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
     && echo "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" >> /etc/apt/sources.list.d/rvport.sources \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl git xz-utils \
+        ca-certificates curl git xz-utils gnupg \
         qemu-user-static \
         gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
         gcc g++ \
         make cmake \
         python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/*
+
+# llvm-22（riscv-optimize 技能的静态分析引擎）：noble 官方源最高只有 llvm-18，
+# 技能合同要求 llvm-mca ≥ 22（RVV 1.0/Zvbb/Zvbc 调度模型完整、Dispatch Width 表与 22.x 对齐）。
+# 镜像预装 = 运行期容器禁网时技能可直接使用（缺失即 FAIL: INTERNAL_ERROR，运行期不得下载）。
+# 源走 LLVM_APT_URI 模板化（受限网络可换私有镜像）；构建期 gpg key/索引下载走 Docker 预定义
+# 代理 ARG（http_proxy/https_proxy，daemon 注入或显式传入）。
+ARG LLVM_APT_URI=https://apt.llvm.org
+RUN curl -fsSL --retry 5 "${LLVM_APT_URI}/llvm-snapshot.gpg.key" | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] ${LLVM_APT_URI}/noble/ llvm-toolchain-noble-22 main" > /etc/apt/sources.list.d/llvm22.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends llvm-22 \
+    && ln -sf /usr/bin/llvm-mca-22 /usr/bin/llvm-mca \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/llvm22.list
 
 # node（tar 直装，同 backend/Dockerfile 模式）
 RUN curl -fsSL --retry 5 -o /tmp/node.tar.xz "${NODEJS_MIRROR}/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
@@ -92,6 +105,15 @@ RUN REF=${SKILLS_REVISION:-HEAD} \
     && cp -a /tmp/skills/. /root/.pi/agent/skills/ \
     && rm -rf /tmp/skills
 
+# 技能自带 Subagent 定义聚合进 pi-subagents 发现路径：pi-subagents 只扫描
+# ~/.pi/agent/agents/**（User）与项目 config agents/**（Project），不扫 skills/*/agents/——
+# 技能自带的 analyzer/worker 定义留在原处会导致派发报 Unknown agent、主 Agent 永远降级串行
+# （414a2e31 优化链实测：riscv-asm-analyzer 3 次派发均 Unknown agent）。复制（非移动）保持
+# 技能目录自包含；重名技能间以文件名区分（现有 8 个定义无重名）。
+RUN mkdir -p /root/.pi/agent/agents \
+    && find /root/.pi/agent/skills -path '*/agents/*.md' -exec cp -a {} /root/.pi/agent/agents/ \; \
+    && ls /root/.pi/agent/agents/ | grep -c '\.md$'
+
 # 迁移技能的知识库查询脚本（riscv-migrate/scripts/run_query.sh）运行时会执行
 # `python3 -m pip install -r requirements-mcp.txt`。Ubuntu 24.04 的系统 Python 受 PEP 668 保护，
 # 运行时这一步必然失败（externally-managed-environment）。这里在构建时把依赖直接装好，
@@ -120,6 +142,9 @@ RUN ln -sf /usr/lib/binfmt.d /usr/bin/.binfmt-alias 2>/dev/null || true \
     && pi --version | grep -qE "^1\.[0-9]+\.[0-9]+$" \
     && pi list 2>/dev/null | grep -q "pi-subagents" \
     && python3 -c "import json;s=json.load(open('/root/.pi/agent/settings.json'));assert s['subagents']['defaultExtensions']==['/root/.pi/agent/extensions/model-provider.mjs'];assert s['packages']" \
+    && llvm-mca --version | grep -q " 22\." \
+    && test -f /root/.pi/agent/agents/riscv-asm-analyzer.md \
+    && test -f /root/.pi/agent/agents/riscv-verify-runner.md \
     && qemu-riscv64 --version | head -1 \
     && riscv64-linux-gnu-gcc --version | head -1 \
     && make --version | head -1 \
