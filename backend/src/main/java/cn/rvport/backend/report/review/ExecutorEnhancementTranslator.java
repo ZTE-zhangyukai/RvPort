@@ -20,19 +20,13 @@ public final class ExecutorEnhancementTranslator {
     }
 
     /**
-     * manifest 条目 ↔ 技能 finding 的 id 对齐：条目 evidence.finding.id 即技能输入的 finding id
-     * （投影时原样保留），因此按 id 直配；input 中不存在的新 id → INSERT 建议。
+     * 和投影使用相同的扫描器标识，兼容固定版本引用及旧版内嵌证据。
      */
     public static ReportAiReviewRuntime.Reviewed translate(List<ReviewItemSnapshot> items,
             JsonNode enhanced, ObjectMapper mapper) {
         Map<String, ReviewItemSnapshot> byFindingId = new HashMap<>();
         for (var item : items) {
-            // evidence.finding.id 仅 KB_FINDING 条目具备；其他来源条目 snapshot 形状不同，
-            // 无 finding id 即不参与回译对齐（null 防御——414a2e31 实战 NPE 教训）。
-            var evidence = value(item.originalSnapshot().get("evidence"), "finding");
-            if (!(evidence instanceof Map<?, ?> findingMap)) continue;
-            var rawId = findingMap.get("id");
-            var findingId = rawId == null ? "" : String.valueOf(rawId);
+            var findingId = ExecutorEnhancementProjector.findingId(item);
             if (!findingId.isBlank()) byFindingId.put(findingId, item);
         }
         var resultMap = new LinkedHashMap<UUID, AiReviewValidator.Result>();
@@ -103,7 +97,4 @@ public final class ExecutorEnhancementTranslator {
         return parts.toString().trim();
     }
 
-    private static Object value(Object container, String key) {
-        return container instanceof Map<?, ?> map ? map.get(key) : null;
-    }
 }
