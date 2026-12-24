@@ -80,6 +80,9 @@ public class ReportAiReviewRuntime {
             // CommandFactory 对 input/baseline/source/output/.prompt.txt 全部 bind——目录必须存在
             java.nio.file.Files.createDirectories(workspace.resolve("baseline"));
             for(var file:manifest.source().files()) {
+                // 快照服务对不可物化文件（INVALID_UTF8/FILE_TOO_LARGE 等）登记 file 条目但 artifactId=null；
+                // 跳过这些条目——增强扫描按 finding 的 occurrences 定位源码，不依赖全部文件（5518f6e3 实战 NPE 教训）。
+                if(file.artifactId()==null) continue;
                 var target=sourceRoot.resolve(file.path()).normalize();
                 if(!target.startsWith(sourceRoot)) continue;
                 java.nio.file.Files.createDirectories(target.getParent());
