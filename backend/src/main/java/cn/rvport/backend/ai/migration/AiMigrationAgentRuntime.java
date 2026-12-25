@@ -251,10 +251,10 @@ public class AiMigrationAgentRuntime {
                         + (execution.mergedOutput() == null ? "" : "\n" + execution.mergedOutput()));
             }
             if (execution.timedOut()) {
-                throw new IOException("AI_MIGRATION_AGENT_TIMEOUT");
+                throw new IOException("AI_MIGRATION_AGENT_TIMEOUT: " + failureSummary(execution.mergedOutput()));
             }
             if (execution.exitCode() != 0) {
-                throw new IOException("AI_MIGRATION_AGENT_FAILED");
+                throw new IOException("AI_MIGRATION_AGENT_FAILED: " + failureSummary(execution.mergedOutput()));
             }
             if (!entriesHash.equals(sha256(entries)) || !manifestHash.equals(sha256(manifestFile))) {
                 throw new IOException("AI_MIGRATION_INPUT_MODIFIED");
@@ -869,6 +869,37 @@ public class AiMigrationAgentRuntime {
     }
 
     /** 字符串摘录：模型输出可能很长或为 null，截断到 2000 字符便于日志定位。 */
+    /** 从模型输出中提取用户可读的失败原因行（限流/认证/网络等），供任务错误消息直出前端。 */
+    static String failureSummary(String mergedOutput) {
+        if (mergedOutput == null || mergedOutput.isBlank()) return "模型无输出 / no model output";
+        for (String line : mergedOutput.split("\\r?\\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            String lower = t.toLowerCase();
+            if (lower.contains("429") || lower.contains("rate limit") || lower.contains("速率限制")
+                    || lower.contains("quota") || lower.contains("限流"))
+                return "模型网关限速（429），请稍后重试或降低并发 / model gateway rate-limited (429)";
+            if (lower.contains("401") || lower.contains("unauthorized") || lower.contains("认证失败")
+                    || lower.contains("invalid authentication") || lower.contains("invalid_api_key"))
+                return "模型认证失败（401），请检查 API Key / model authentication failed (401)";
+            if (lower.contains("403") || lower.contains("forbidden"))
+                return "模型网关拒绝访问（403），请检查账户权限 / model gateway forbidden (403)";
+            if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("connect"))
+                return "模型网关连接超时，请检查网络或稍后重试 / model gateway connection timeout";
+            if (lower.contains("insufficient") || lower.contains("余额不足") || lower.contains("balance"))
+                return "模型账户余额不足 / model account balance insufficient";
+        }
+        // 兜底：返回含错误信息的最后几行（截断）
+        String text = mergedOutput.trim();
+        int from = Math.max(0, text.length() - 600);
+        String tail = text.substring(from);
+        if (from > 0) {
+            int nl = tail.indexOf('\n');
+            if (nl > 0) tail = tail.substring(nl + 1);
+        }
+        return tail.length() > 600 ? tail.substring(0, 600) + "..." : tail;
+    }
+
     static String excerptOf(String text) {
         if (text == null || text.isBlank()) {
             return "(模型无输出)";

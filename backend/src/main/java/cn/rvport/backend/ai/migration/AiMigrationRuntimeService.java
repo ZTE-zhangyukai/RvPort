@@ -371,6 +371,12 @@ public class AiMigrationRuntimeService {
                     "迁移结果包含符号链接，补丁不可信 / Migration result contains symbolic links");
             case "AI_MIGRATION_DIFF_FAILED" -> nonRetryable(
                     "迁移补丁生成失败 / Failed to generate the migration patch");
+            case "AI_MIGRATION_AGENT_FAILED", "AI_MIGRATION_AGENT_TIMEOUT" -> {
+                // message 尾部带失败摘要（429/401/网络等），直出前端让用户看到具体原因
+                String detail = message.contains(":") ? message.substring(message.indexOf(':') + 1).trim() : message;
+                throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED,
+                        "模型执行失败：" + detail + " / Model execution failed: " + detail, null);
+            }
             default -> new TaskExecutionException(TaskErrorCode.HANDLER_FAILED,
                     "迁移执行失败 / Migration execution failed: " + message, null);
         };
