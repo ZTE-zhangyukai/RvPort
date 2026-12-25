@@ -189,4 +189,101 @@ class ReportAiReviewRuntimeExecutorCoverageTests {
                 assertThat(r.verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE));
         verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDERR), anyString());
     }
+
+    // --- 62dc8497 源码物化循环分支收口（CI 分支覆盖率缺口） ---
+
+    @Test
+    void sourceMaterializationSkipsNullArtifactEntriesAndMaterializesRest(@TempDir Path temp) throws Exception {
+        // artifactId=null 的文件条目（快照服务不可物化标记）被跳过；
+        // 正常条目照常 download+materialize——62dc8497 实战修复的分支覆盖。
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var artifacts = mock(StoredArtifactService.class);
+        var context = mock(TaskExecutionContext.class);
+        var executorRuntime = mock(cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.class);
+        var properties = new AiMigrationExecutorProperties("container", "img", "vol",
+                java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
+                temp.toString(), temp.toString());
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any()))
+                .thenReturn(configWith("k", "m", "http://u"));
+        var emptyBase = new ObjectMapper().readTree(
+                "{\"schemaVersion\":\"2.0\",\"scan\":{},\"project\":{},\"diagnostics\":[],\"findings\":[]}");
+        var dsl = mock(org.jooq.DSLContext.class);
+        var row = mock(org.jooq.Record.class);
+        var artifactId = UUID.randomUUID();
+        when(dsl.fetchOne(contains("kb_scan_artifacts"), any(UUID.class))).thenReturn(row);
+        when(row.get("stored_artifact_id", UUID.class)).thenReturn(artifactId);
+        var resource = mock(org.springframework.core.io.Resource.class);
+        when(artifacts.download(artifactId)).thenReturn(
+                new cn.rvport.backend.artifact.StoredArtifactResource(null, resource));
+        when(resource.getInputStream()).thenReturn(new java.io.ByteArrayInputStream(
+                emptyBase.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        // source.files：1 个正常文件 + 1 个 artifactId=null 文件（修复的 skip 分支）
+        var goodFile = new cn.rvport.backend.report.review.ReportSourceSnapshotService.File(
+                "key1", "src/a.c", "hash1", 10, artifactId, true, null);
+        var nullArtifactFile = new cn.rvport.backend.report.review.ReportSourceSnapshotService.File(
+                "key2", "unit/bad.txt", "hash2", 5, null, false, "INVALID_UTF8");
+        var sourceManifest = new cn.rvport.backend.report.review.ReportSourceSnapshotService.Manifest(
+                UUID.randomUUID(), "digest", java.util.List.of(goodFile, nullArtifactFile), null);
+        when(executorRuntime.execute(any(Path.class), any(cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.UUIDs.class),
+                any(TaskExecutionContext.class), any(), anyMap())).thenAnswer(invocation -> {
+            Path ws = invocation.getArgument(0);
+            Files.createDirectories(ws.resolve("output"));
+            Path f = ws.resolve("output/scan-result-enhanced.json");
+            Files.writeString(f, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
+            return f;
+        });
+        // write() 内部经 KbEvidenceReader 查 V3 证据表：mock 空结果 → 走合成骨架投影
+        when(dsl.fetchOptional(anyString())).thenReturn(java.util.Optional.empty());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper(), dsl);
+        runtime.setExecutorRuntime(executorRuntime, properties);
+        var manifest = new ReportReviewManifest(projectId, UUID.randomUUID(), "ctx",
+                cn.rvport.backend.report.review.ReportMode.AI_ENHANCED, null, sourceManifest,
+                java.util.List.of(scannerItem("f-1")), null, null);
+        var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
+        var reviewed = runtime.run(manifest, selection, context);
+        // 正常文件物化被 download；null 条目被跳过不抛
+        verify(artifacts, atLeastOnce()).download(goodFile.artifactId());
+        verify(artifacts, never()).download(isNull());
+        // 空 enhanced findings → 唯一条目兜底 INSUFFICIENT_EVIDENCE
+        assertThat(reviewed.results()).hasSize(1).allSatisfy(r ->
+                assertThat(r.verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE));
+    }
+
+    @Test
+    void allBlankFindingIdsShortCircuitToNotRequired(@TempDir Path temp) throws Exception {
+        // 71 行 allMatch(isBlank) 早退分支：无 SCANNER/KB_FINDING 条目 → NOT_REQUIRED，不起容器
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var artifacts = mock(StoredArtifactService.class);
+        var context = mock(TaskExecutionContext.class);
+        var executorRuntime = mock(cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.class);
+        var properties = new AiMigrationExecutorProperties("container", "img", "vol",
+                java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
+                temp.toString(), temp.toString());
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any()))
+                .thenReturn(configWith("k", "m", "http://u"));
+        var manualItem = new ReviewItemSnapshot(UUID.randomUUID(), "MANUAL", null, null, null,
+                "i", "e", Map.of(), "标题", "Title", "key", "src/a.c", 2, 1, 6, null,
+                "hash", null, null, new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null,
+                Map.of(), UUID.randomUUID());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper(), null);
+        runtime.setExecutorRuntime(executorRuntime, properties);
+        var manifest = new ReportReviewManifest(projectId, UUID.randomUUID(), "ctx",
+                cn.rvport.backend.report.review.ReportMode.AI_ENHANCED, null,
+                new cn.rvport.backend.report.review.ReportSourceSnapshotService.Manifest(
+                        UUID.randomUUID(), "digest", java.util.List.of(), null),
+                java.util.List.of(manualItem), null, null);
+        var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
+        var reviewed = runtime.run(manifest, selection, context);
+        assertThat(reviewed.summary()).containsEntry("execution", "NOT_REQUIRED");
+        verify(executorRuntime, never()).execute(any(), any(), any(), any(), any());
+        verify(artifacts, never()).download(any());
+    }
 }
